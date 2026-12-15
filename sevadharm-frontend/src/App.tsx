@@ -65,9 +65,7 @@ export default function App() {
   const [isReminderDismissed, setIsReminderDismissed] = useState(false);
   
   // ADDED: Maintenance Mode State (Set to true to activate frosted glass lock)
-  const [isUnderMaintenance, setIsUnderMaintenance] = useState(
-  import.meta.env.VITE_MAINTENANCE_MODE === 'true'
-);
+  const isUnderMaintenance = import.meta.env.VITE_MAINTENANCE_MODE === 'true';
   
   const [userBookings, setUserBookings] = useState<Booking[]>([]);
   const [specialtyFilter, setSpecialtyFilter] = useState('');
@@ -767,6 +765,11 @@ export default function App() {
                       onNavigateHome={() => navigate('/')}
                       onNavigatePatient={() => navigate('/portal/dashboard')}
                     />
+                  </motion.div>
+                )}
+                {portalTab === 'pharmacy-dashboard' && currentUser && (
+                  <motion.div key="portal-pharmacy-dashboard" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+                    <PharmacyDashboard currentUser={currentUser} />
                   </motion.div>
                 )}
                 {portalTab === 'complete-profile' && (
