@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Pill, Search, Plus, Trash, Check, Bell, BellOff, ShoppingBag, ShieldAlert, BadgePercent, RefreshCw } from 'lucide-react';
 import { Medicine } from '../types';
+import { API_BASE_URL } from '../config';
 
 interface MedicineStoreProps {
   onBackToDashboard: () => void;
@@ -20,7 +21,7 @@ export default function MedicineStore({ onBackToDashboard }: MedicineStoreProps)
   const fetchProducts = async () => {
     setIsLoading(true);
     try {
-      const res = await fetch('http://localhost:8000/api/products');
+      const res = await fetch(`${API_BASE_URL}/api/products`);
       if (!res.ok) throw new Error('Failed to fetch live pharmacy registry');
       
       const result = await res.json();

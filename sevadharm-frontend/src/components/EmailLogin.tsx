@@ -37,7 +37,7 @@ export default function EmailLogin() {
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  // Handle Initial Form Submission
+  // Step 1: Pre-Check & Send OTP
   const handleInitialSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
@@ -45,94 +45,21 @@ export default function EmailLogin() {
     setSuccessMsg(null);
 
     try {
-      // --- 1. PHARMACY LOGIN FLOW ---
-      if (loginRole === 'pharmacy') {
+      if (isRegistering && loginRole === 'pharmacy') {
         if (!pharmacyName.trim()) throw new Error('Please enter your Pharmacy Name.');
         if (!pharmacyRegNo.trim()) throw new Error('Please enter Pharmacy Registration Number.');
         if (!pharmacyGstn.trim()) throw new Error('Please enter Pharmacy GSTN.');
         if (!ownerMobile.trim() || ownerMobile.trim().length < 10) throw new Error('Please enter a valid 10-digit Owner Mobile Number.');
-
-        const { error: otpError } = await supabase.auth.signInWithOtp({
-          email: `${ownerMobile.trim()}@pharmacy.sevadharam.in`,
-          options: {
-            shouldCreateUser: true,
-            data: {
-              pharmacy_name: pharmacyName.trim(),
-              pharmacy_reg_no: pharmacyRegNo.trim().toUpperCase(),
-              gstn: pharmacyGstn.trim().toUpperCase(),
-              mobile: ownerMobile.trim(),
-              role: 'pharmacy'
-            }
-          }
-        });
-
-        if (otpError) throw otpError;
-
-        setSuccessMsg(`Verification code sent to owner's mobile: +91 ${ownerMobile.trim()}`);
-        setStep('OTP');
-        setLoading(false);
-        return;
       }
 
-      // --- 2. DOCTOR VERIFICATION & LOGIN FLOW ---
-      if (loginRole === 'doctor') {
-        if (isRegistering) {
-          // Doctor Registration / Verification Application
-          if (!docName.trim()) throw new Error('Please enter your full name.');
-          if (!docEmail.trim()) throw new Error('Please enter your email address.');
-          if (!medicalLicenseNo.trim()) throw new Error('Please enter your Medical Council Registration Number.');
-          if (!hospitalAffiliation.trim()) throw new Error('Please enter your Hospital or Clinic affiliation.');
-
-          // Save application to Supabase doctors/verification table
-          const { error: dbError } = await supabase.from('doctor_applications').insert({
-            full_name: docName.trim(),
-            email: docEmail.trim(),
-            phone: docPhone.trim(),
-            medical_license: medicalLicenseNo.trim().toUpperCase(),
-            specialty: specialty,
-            hospital: hospitalAffiliation.trim(),
-            status: 'pending_verification'
-          });
-
-          if (dbError) throw dbError;
-
-          setStep('PENDING_APPROVAL');
-          setLoading(false);
-          return;
-        } else {
-          // Doctor Login Check: Verify if doctor is approved in DB before sending OTP
-          const { data: docRecord, error: docQueryError } = await supabase
-            .from('doctors')
-            .select('is_verified')
-            .eq('email', docEmail.trim())
-            .maybeSingle();
-
-          if (docQueryError || !docRecord) {
-            throw new Error('Doctor profile not found or pending verification. Please register first.');
-          }
-
-          if (!docRecord.is_verified) {
-            throw new Error('Your credentials are still under review by the Seva-Dharm medical board.');
-          }
-
-          // If verified, send OTP
-          const { error: otpError } = await supabase.auth.signInWithOtp({
-            email: docEmail.trim(),
-            options: { shouldCreateUser: false }
-          });
-
-          if (otpError) throw otpError;
-
-          setSuccessMsg(`Verification code sent to ${docEmail.trim()}`);
-          setStep('OTP');
-          setLoading(false);
-          return;
-        }
+      if (!email.trim()) {
+        throw new Error('Please enter a valid email address.');
       }
 
-      // --- 3. PATIENT LOGIN FLOW ---
+      // --- REAL SUPABASE EMAIL OTP FLOW ---
       if (isRegistering) {
-        const formattedPhone = `+91${mobile.trim()}`;
+        const activeMobile = loginRole === 'pharmacy' ? ownerMobile.trim() : mobile.trim();
+        const formattedPhone = `+91${activeMobile}`;
         const { data: existingPhone } = await supabase
           .from('profiles')
           .select('phone')
@@ -146,12 +73,21 @@ export default function EmailLogin() {
         email: email.trim(),
         options: {
           shouldCreateUser: isRegistering,
-          data: isRegistering ? {
-            full_name: fullName,
-            age: parseInt(age) || 0,
-            mobile: mobile.trim(),
-            role: 'patient'
-          } : undefined
+          data: isRegistering ? (
+            loginRole === 'pharmacy' ? {
+              full_name: pharmacyName.trim(),
+              pharmacy_name: pharmacyName.trim(),
+              pharmacy_reg_no: pharmacyRegNo.trim().toUpperCase(),
+              gstn: pharmacyGstn.trim().toUpperCase(),
+              mobile: ownerMobile.trim(),
+              role: 'pharmacy'
+            } : {
+              full_name: fullName,
+              age: parseInt(age) || 0,
+              mobile: mobile.trim(),
+              role: loginRole
+            }
+          ) : undefined
         }
       });
 
@@ -178,10 +114,7 @@ export default function EmailLogin() {
     setError(null);
 
     try {
-      const verifyEmail = loginRole === 'pharmacy' 
-        ? `${ownerMobile.trim()}@pharmacy.sevadharam.in`
-        : (loginRole === 'doctor' ? docEmail.trim() : email.trim());
-
+      // Real Supabase Email OTP Verification
       const { data, error: verifyError } = await supabase.auth.verifyOtp({
         email: verifyEmail,
         token: otpToken.trim(),
@@ -191,6 +124,29 @@ export default function EmailLogin() {
       if (verifyError) throw verifyError;
 
       if (data?.session?.user) {
+        const userId = data.session.user.id;
+
+        if (isRegistering) {
+          const activeMobile = loginRole === 'pharmacy' ? ownerMobile.trim() : mobile.trim();
+          const formattedPhone = `+91${activeMobile}`;
+          await supabase
+            .from('profiles')
+            .upsert({
+              id: userId,
+              phone: formattedPhone,
+              email: email.trim(),
+              full_name: loginRole === 'pharmacy' ? pharmacyName.trim() : fullName,
+              age: loginRole === 'pharmacy' ? 0 : (parseInt(age) || 0),
+              role: loginRole
+            });
+        }
+
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('role, is_profile_complete')
+          .eq('id', userId)
+          .single();
+
         setSuccessMsg('Authenticated successfully! Redirecting...');
         setTimeout(() => {
           if (loginRole === 'doctor') {
@@ -232,10 +188,9 @@ export default function EmailLogin() {
             </span>
           </div>
           <h2 className="text-xl md:text-2xl font-black text-neutral-900 tracking-tight uppercase">
-            {step === 'PENDING_APPROVAL' ? 'APPLICATION UNDER REVIEW' :
-              step === 'OTP' ? 'ENTER VERIFICATION OTP' : 
-              loginRole === 'pharmacy' ? 'PHARMACY PORTAL LOGIN' : 
-              loginRole === 'doctor' ? (isRegistering ? 'DOCTOR CREDENTIAL VERIFICATION' : 'DOCTOR ACCESS PORTAL') : 
+            {step === 'OTP' ? 'ENTER VERIFICATION OTP' : 
+              loginRole === 'pharmacy' ? (isRegistering ? 'REGISTER PHARMACY PROFILE' : 'PHARMACY PORTAL LOGIN') : 
+              loginRole === 'doctor' ? (isRegistering ? 'REGISTER DOCTOR PROFILE' : 'DOCTOR ACCESS PORTAL') : 
               (isRegistering ? 'CREATE PATIENT PROFILE' : 'PATIENT ACCESS PORTAL')}
           </h2>
         </div>
@@ -316,142 +271,94 @@ export default function EmailLogin() {
             {/* PHARMACY FORM */}
             {loginRole === 'pharmacy' ? (
               <div className="space-y-3.5">
-                <div>
-                  <label className="block text-[10px] font-bold tracking-wider text-neutral-700 uppercase mb-1.5 flex items-center gap-1">
-                    <Building2 className="w-3.5 h-3.5 text-brand" /> Pharmacy Name
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={pharmacyName}
-                    onChange={(e) => setPharmacyName(e.target.value)}
-                    placeholder="e.g. ABC Medical Store"
-                    className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-4 py-3 text-xs font-medium text-neutral-800 outline-none focus:border-brand"
-                  />
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[10px] font-bold tracking-wider text-neutral-700 uppercase mb-1.5 flex items-center gap-1">
-                      <Hash className="w-3.5 h-3.5 text-brand" /> Reg. Number
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={pharmacyRegNo}
-                      onChange={(e) => setPharmacyRegNo(e.target.value)}
-                      placeholder="WB/PH/2024/8849"
-                      className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-4 py-3 text-xs font-mono uppercase"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-bold tracking-wider text-neutral-700 uppercase mb-1.5 flex items-center gap-1">
-                      <FileCheck2 className="w-3.5 h-3.5 text-brand" /> GSTN
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      maxLength={15}
-                      value={pharmacyGstn}
-                      onChange={(e) => setPharmacyGstn(e.target.value)}
-                      placeholder="19AAACH7409R1ZZ"
-                      className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-4 py-3 text-xs font-mono uppercase"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold tracking-wider text-neutral-700 uppercase mb-1.5 flex items-center gap-1">
-                    <Smartphone className="w-3.5 h-3.5 text-brand" /> Owner's Mobile
-                  </label>
-                  <input
-                    type="tel"
-                    required
-                    maxLength={10}
-                    value={ownerMobile}
-                    onChange={(e) => setOwnerMobile(e.target.value.replace(/\D/g, ''))}
-                    placeholder="9876543210"
-                    className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-4 py-3 text-xs tracking-wider"
-                  />
-                </div>
-              </div>
-            ) : loginRole === 'doctor' ? (
-              /* ================= DOCTOR FORM ================= */
-              <div className="space-y-3.5">
-                {isRegistering ? (
+                {isRegistering && (
                   <>
+                    {/* a. Pharmacy Name */}
                     <div>
-                      <label className="block text-[10px] font-bold tracking-wider text-neutral-700 uppercase mb-1.5">Full Name</label>
+                      <label className="block text-[10px] font-bold tracking-wider text-neutral-700 uppercase mb-1.5 flex items-center gap-1">
+                        <Building2 className="w-3.5 h-3.5 text-brand" />
+                        <span>a. Pharmacy Name</span>
+                      </label>
                       <input
                         type="text"
                         required
-                        value={docName}
-                        onChange={(e) => setDocName(e.target.value)}
-                        placeholder="Dr. Aarav Sharma"
-                        className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-4 py-3 text-xs"
+                        value={pharmacyName}
+                        onChange={(e) => setPharmacyName(e.target.value)}
+                        placeholder="e.g. ABC Medical Store"
+                        className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-4 py-3 text-xs font-medium text-neutral-800 outline-none focus:bg-white focus:border-brand transition-all"
                       />
                     </div>
+
+                    {/* b. Pharmacy Registration Number & c. GSTN */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-[10px] font-bold tracking-wider text-neutral-700 uppercase mb-1.5">Medical License No.</label>
+                        <label className="block text-[10px] font-bold tracking-wider text-neutral-700 uppercase mb-1.5 flex items-center gap-1">
+                          <Hash className="w-3.5 h-3.5 text-brand" />
+                          <span>b. Pharmacy Reg. Number</span>
+                        </label>
                         <input
                           type="text"
                           required
-                          value={medicalLicenseNo}
-                          onChange={(e) => setMedicalLicenseNo(e.target.value)}
-                          placeholder="MCI-2018-93821"
-                          className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-4 py-3 text-xs uppercase font-mono"
+                          value={pharmacyRegNo}
+                          onChange={(e) => setPharmacyRegNo(e.target.value)}
+                          placeholder="e.g. WB/PH/2024/8849"
+                          className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-4 py-3 text-xs font-mono font-medium text-neutral-800 outline-none focus:bg-white focus:border-brand transition-all uppercase"
                         />
                       </div>
+
                       <div>
-                        <label className="block text-[10px] font-bold tracking-wider text-neutral-700 uppercase mb-1.5">Specialty</label>
-                        <select
-                          value={specialty}
-                          onChange={(e) => setSpecialty(e.target.value)}
-                          className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-3 py-3 text-xs font-medium text-neutral-800"
-                        >
-                          <option value="Cardiologist">Cardiologist</option>
-                          <option value="Neurologist">Neurologist</option>
-                          <option value="General Physician">General Physician</option>
-                          <option value="Pediatrician">Pediatrician</option>
-                          <option value="Orthopedic">Orthopedic</option>
-                        </select>
+                        <label className="block text-[10px] font-bold tracking-wider text-neutral-700 uppercase mb-1.5 flex items-center gap-1">
+                          <FileCheck2 className="w-3.5 h-3.5 text-brand" />
+                          <span>c. GSTN</span>
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          maxLength={15}
+                          value={pharmacyGstn}
+                          onChange={(e) => setPharmacyGstn(e.target.value)}
+                          placeholder="e.g. 19AAACH7409R1ZZ"
+                          className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-4 py-3 text-xs font-mono font-medium text-neutral-800 outline-none focus:bg-white focus:border-brand transition-all uppercase"
+                        />
                       </div>
                     </div>
+
+                    {/* d. Owner's Mobile Number */}
                     <div>
-                      <label className="block text-[10px] font-bold tracking-wider text-neutral-700 uppercase mb-1.5">Hospital / Clinic Affiliation</label>
-                      <input
-                        type="text"
-                        required
-                        value={hospitalAffiliation}
-                        onChange={(e) => setHospitalAffiliation(e.target.value)}
-                        placeholder="Seva-Dharam Central Hospital"
-                        className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-4 py-3 text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-bold tracking-wider text-neutral-700 uppercase mb-1.5">Professional Email</label>
-                      <input
-                        type="email"
-                        required
-                        value={docEmail}
-                        onChange={(e) => setDocEmail(e.target.value)}
-                        placeholder="doctor@hospital.com"
-                        className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-4 py-3 text-xs"
-                      />
+                      <label className="block text-[10px] font-bold tracking-wider text-neutral-700 uppercase mb-1.5 flex items-center gap-1">
+                        <Smartphone className="w-3.5 h-3.5 text-brand" />
+                        <span>d. Owner's Mobile Number</span>
+                      </label>
+                      <div className="relative flex items-center">
+                        <span className="absolute left-3.5 text-xs font-bold text-neutral-400 select-none">+91</span>
+                        <input
+                          type="tel"
+                          required
+                          maxLength={10}
+                          value={ownerMobile}
+                          onChange={(e) => setOwnerMobile(e.target.value.replace(/\D/g, ''))}
+                          placeholder="98765 43210"
+                          className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl py-3 pl-12 pr-4 text-xs font-medium text-neutral-800 outline-none focus:bg-white focus:border-brand transition-all tracking-wider"
+                        />
+                      </div>
                     </div>
                   </>
-                ) : (
-                  <div>
-                    <label className="block text-[10px] font-bold tracking-wider text-neutral-700 uppercase mb-1.5">Doctor Email Address</label>
-                    <input
-                      type="email"
-                      required
-                      value={docEmail}
-                      onChange={(e) => setDocEmail(e.target.value)}
-                      placeholder="doctor@hospital.com"
-                      className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-4 py-3 text-xs"
-                    />
-                  </div>
                 )}
+
+                {/* Registered / Official Email Address */}
+                <div>
+                  <label className="block text-[10px] font-bold tracking-wider text-neutral-700 uppercase mb-1.5">
+                    {isRegistering ? 'e. Official Email Address' : 'REGISTERED PHARMACY EMAIL ADDRESS'}
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="pharmacy@domain.com"
+                    className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-4 py-3 text-xs font-medium text-neutral-800 outline-none focus:bg-white focus:border-brand transition-all"
+                  />
+                </div>
               </div>
             ) : (
               /* ================= PATIENT FORM ================= */
@@ -537,6 +444,22 @@ export default function EmailLogin() {
                 </>
               )}
             </button>
+
+            <div className="pt-2 text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsRegistering((prev) => !prev);
+                  setError(null);
+                  setSuccessMsg(null);
+                }}
+                className="text-[11px] font-bold text-brand hover:text-brand-hover uppercase tracking-wider transition-colors cursor-pointer"
+              >
+                {isRegistering
+                  ? 'ALREADY REGISTERED? LOGIN WITH EMAIL & OTP'
+                  : 'NEW USER? REGISTER NOW'}
+              </button>
+            </div>
           </form>
         ) : (
           /* ================= STEP 2: OTP VERIFICATION ================= */
@@ -546,7 +469,7 @@ export default function EmailLogin() {
                 Verification code sent to
               </span>
               <p className="text-xs font-bold text-neutral-800">
-                {loginRole === 'pharmacy' ? `+91 ${ownerMobile}` : (loginRole === 'doctor' ? docEmail : email)}
+                {email}
               </p>
             </div>
 
@@ -583,6 +506,7 @@ export default function EmailLogin() {
           </form>
         )}
 
+        {/* Security Notice */}
         <div className="mt-6 pt-4 border-t border-[#f0dac5] flex items-center justify-center gap-1.5 text-[8px] font-bold tracking-widest text-neutral-400 uppercase">
           <Lock className="w-3 h-3 text-brand" />
           <span>END-TO-END ENCRYPTED • MEDICAL BOARD VERIFICATION ACTIVE</span>

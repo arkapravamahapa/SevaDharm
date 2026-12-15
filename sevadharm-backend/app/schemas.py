@@ -34,13 +34,6 @@ class ProductCreate(BaseModel):
     description: str
     city: str = "Calcutta"
 
-class SOSRequest(BaseModel):
-    patient_name: str
-    mobile: str
-    latitude: float
-    longitude: float
-    emergency_type: str = "General Cardiac/Trauma"
-
 class MedicalRecordCreate(BaseModel):
     patient_email: str
     record_type: str  # e.g., "Prescription", "Lab Report", "Consultation Bill"

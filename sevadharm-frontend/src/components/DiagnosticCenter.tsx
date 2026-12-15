@@ -2,6 +2,7 @@ import React, { useState, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Microscope, FileText, UploadCloud, CheckCircle, Activity, Calendar, Shield, RefreshCw, AlertCircle, BarChart3 } from 'lucide-react';
 import { UserProfile } from '../types';
+import { API_BASE_URL } from '../config';
 
 interface TestPackage {
   id: string;
@@ -54,7 +55,7 @@ export default function DiagnosticCenter({ onBackToDashboard, currentUser }: Dia
   React.useEffect(() => {
     const fetchPackages = async () => {
       try {
-        const response = await fetch('http://localhost:8000/api/labs/packages');
+        const response = await fetch(`${API_BASE_URL}/api/labs/packages`);
         if (!response.ok) throw new Error('Failed to fetch diagnostic packages from server.');
         const result = await response.json();
         setTestPackages(result.data || []);
@@ -135,7 +136,7 @@ export default function DiagnosticCenter({ onBackToDashboard, currentUser }: Dia
     setError(null);
 
     try {
-      const response = await fetch('http://localhost:8000/api/labs/book', {
+      const response = await fetch(`${API_BASE_URL}/api/labs/book`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

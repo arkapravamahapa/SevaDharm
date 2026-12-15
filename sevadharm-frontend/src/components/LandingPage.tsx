@@ -409,20 +409,22 @@ export default function LandingPage({
                 <Loader2 className="w-8 h-8 animate-spin" />
               </div>
             ) : featuredDoctors.length === 0 ? (
-              /* UPDATED: "Coming Soon" Maintenance State */
-              <div className="col-span-full py-16 text-center border-2 border-dashed border-brand/20 bg-brand-light/30 rounded-3xl flex flex-col items-center justify-center space-y-4">
+              <div className="col-span-full py-14 text-center border-2 border-dashed border-brand/20 bg-brand-light/30 rounded-3xl flex flex-col items-center justify-center space-y-4">
                 <div className="w-16 h-16 bg-white rounded-full flex items-center justify-center shadow-sm">
-                  <Clock className="w-8 h-8 text-brand animate-pulse" />
+                  <Stethoscope className="w-8 h-8 text-brand" />
                 </div>
                 <div>
-                  <h3 className="text-xl font-extrabold text-neutral-900">Medical Panel Coming Soon</h3>
+                  <h3 className="text-xl font-extrabold text-neutral-900">No Verified Doctors Available Yet</h3>
                   <p className="text-neutral-500 text-sm max-w-md mx-auto mt-2 leading-relaxed">
-                    Our certified practitioner registry is currently being updated to comply with new government healthcare regulations. The live booking panel will be restored shortly.
+                    Verified practitioners will appear here once their profiles are approved in the directory.
                   </p>
                 </div>
-                <div className="inline-block px-4 py-2 mt-2 rounded-full bg-orange-100 text-brand-dark text-xs font-bold tracking-wider uppercase">
-                  Status: Compliance Update
-                </div>
+                <button
+                  onClick={() => onEnterModule('doctors')}
+                  className="px-5 py-2.5 rounded-full bg-brand hover:bg-brand-hover text-white text-xs font-bold tracking-wider uppercase transition-colors cursor-pointer"
+                >
+                  Open Doctors Directory
+                </button>
               </div>
             ) : (
               featuredDoctors.map(doctor => (

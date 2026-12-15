@@ -1,3 +1,10 @@
+<<<<<<< HEAD
+import React, { useEffect, useRef } from 'react';
+import '../portal.css';
+import PortalSvgDefs from './PortalSvgDefs';
+import { doctorPortalHtml } from './portalHtml';
+import { initPortalEngine } from './portalEngine.js';
+=======
 import React, { useEffect, useState, useMemo } from 'react';
 import { 
   Video, User, CheckCircle2, ArrowRight, Home, UserCircle, 
@@ -45,6 +52,7 @@ interface TimeSlot {
   isBooked: boolean;
   patientName?: string;
 }
+>>>>>>> a260fa9d5a9b175b110507489a50ae216096fb9a
 
 interface DoctorDashboardProps {
   currentUser?: any;

@@ -8,7 +8,6 @@ interface SevaAIBotProps {
   isOpen: boolean;
   onToggle: () => void;
   onBookSpecialty: (specialty: string) => void;
-  onActivateSOS?: () => void;
   currentUser?: UserProfile | null;
 }
 
