@@ -6,7 +6,6 @@ import { GoogleGenAI, Type } from '@google/genai';
 
 interface SymptomCheckerProps {
   onBookSpecialty: (specialty: string) => void;
-  onActivateSOS?: () => void;
   onBackToDashboard: () => void;
   currentUser?: UserProfile | null;
 }
@@ -21,7 +20,7 @@ interface TriageOutcome {
   urgent: boolean;
 }
 
-export default function SymptomChecker({ onBookSpecialty, onActivateSOS, onBackToDashboard, currentUser }: SymptomCheckerProps) {
+export default function SymptomChecker({ onBookSpecialty, onBackToDashboard, currentUser }: SymptomCheckerProps) {
   const [currentStep, setCurrentStep] = useState<'input' | 'result'>('input');
   
   // AI States

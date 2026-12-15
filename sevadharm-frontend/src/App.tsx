@@ -18,6 +18,7 @@ import DoctorsSection from './components/DoctorsSection';
 import SymptomChecker from './components/SymptomChecker';
 import PrescriptionAnalyzer from './components/PrescriptionAnalyzer';
 import HospitalLocator from './components/HospitalLocator';
+import MedicineStore from './components/MedicineStore';
 import DiagnosticCenter from './components/DiagnosticCenter';
 import MedicalHistoryView from './components/MedicalHistoryView';
 import AdminPage from './components/AdminPage';
@@ -39,10 +40,6 @@ import iconTranslator from '@/assets/icons/icon_translator.png';
 import iconPassport from '@/assets/icons/icon_passport.png';
 import iconProfile from '@/assets/icons/icon_profile.png';
 import logoImg from '@/assets/logo.png';
-
-// --- Initialize Supabase Client ---
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://mcngpubbgfwirhmafezv.supabase.co';
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || 'your_actual_supabase_anon_key';
 
 export default function App() {
   // Navigation & Auth
@@ -151,24 +148,14 @@ export default function App() {
   const handleUpdateCurrentUser = (updated: Partial<UserProfile>) => {
     setCurrentUser(prev => {
       if (!prev) return null;
-      const nextUser = { ...prev, ...updated };
-      localStorage.setItem('demo_user', JSON.stringify(nextUser));
-      return nextUser;
+      return { ...prev, ...updated };
     });
   };
 
   // --- Supabase Session Listener ---
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
-      const demoUser = localStorage.getItem('demo_user');
-      if (demoUser) {
-        try {
-          const parsed = JSON.parse(demoUser);
-          setCurrentUser(ensureUserMetadata(parsed));
-        } catch (e) {
-          console.error('Failed to parse demo user');
-        }
-      } else if (session?.user) {
+      if (session?.user) {
         const u = ensureUserMetadata({
           id: session.user.id,
           name: session.user.user_metadata?.full_name || 'Patient',
@@ -184,15 +171,7 @@ export default function App() {
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      const demoUser = localStorage.getItem('demo_user');
-      if (demoUser) {
-        try {
-          const parsed = JSON.parse(demoUser);
-          setCurrentUser(ensureUserMetadata(parsed));
-        } catch (e) {
-          setCurrentUser(null);
-        }
-      } else if (session?.user) {
+      if (session?.user) {
         setCurrentUser((prev) => {
           const base = {
             ...prev,
@@ -219,9 +198,6 @@ export default function App() {
       } else if (currentUser?.role === 'pharmacy') {
         navigate('/portal/pharmacy-dashboard', { replace: true });
       }
-    }
-    if (activePage === 'portal' && (portalTab === 'medicine' || portalTab === 'emergency')) {
-      navigate('/portal/dashboard', { replace: true });
     }
   }, [currentUser, activePage, portalTab, navigate]);
 
@@ -272,7 +248,6 @@ export default function App() {
 
   const handleLogOut = async () => {
     await supabase.auth.signOut();
-    localStorage.removeItem('demo_user');
     setCurrentUser(null);
     setIsReminderDismissed(false);
     navigate('/');
@@ -752,6 +727,11 @@ export default function App() {
                     <HospitalLocator
                       onBackToDashboard={() => navigate('/portal/dashboard')}
                     />
+                  </motion.div>
+                )}
+                {portalTab === 'medicine' && (
+                  <motion.div key="portal-medicine" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+                    <MedicineStore onBackToDashboard={() => navigate('/portal/dashboard')} />
                   </motion.div>
                 )}
                 {portalTab === 'diagnostics' && (

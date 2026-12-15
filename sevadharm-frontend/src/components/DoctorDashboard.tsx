@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import '../portal.css';
 import PortalSvgDefs from './PortalSvgDefs';
 import { doctorPortalHtml } from './portalHtml';
 import { initPortalEngine } from './portalEngine.js';

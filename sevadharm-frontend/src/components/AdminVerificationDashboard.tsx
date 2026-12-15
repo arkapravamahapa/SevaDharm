@@ -509,10 +509,6 @@ export default function DoctorDashboard() {
 
       {/* FLOATING ACTION BUTTONS */}
       <div className="fixed bottom-6 right-6 flex flex-col gap-3 items-end z-40">
-        <button className="w-12 h-12 bg-red-600 hover:bg-red-700 text-white rounded-full shadow-lg flex flex-col items-center justify-center transition cursor-pointer">
-          <AlertTriangle className="w-5 h-5 mb-0.5" />
-          <span className="text-[8px] font-bold tracking-wider">SOS</span>
-        </button>
         <button className="flex items-center gap-2 px-6 py-4 bg-[#f97316] hover:bg-[#ea580c] text-white rounded-full shadow-xl font-bold text-sm transition cursor-pointer">
           <Sparkles className="w-5 h-5" />
           Talk to Gemini AI

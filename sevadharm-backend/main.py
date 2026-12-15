@@ -76,7 +76,6 @@ async def check_maintenance_mode(request: Request, call_next):
             content={"detail": "System is under scheduled maintenance. Please check back later."}
         )
     return await call_next(request)
-    return response
 
 # Register rate limiter exception handler and middleware
 app.state.limiter = limiter
