@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Building2, MapPin, Phone, Activity, CheckCircle2, AlertCircle } from 'lucide-react';
+import { API_BASE_URL } from '../config';
 
 // --- ADDED STRICT TYPESCRIPT INTERFACE ---
 interface HospitalFormData {
@@ -48,7 +49,7 @@ export default function AddHospitalForm() {
     setSuccess(false);
 
     try {
-      const response = await fetch('http://localhost:8000/api/hospitals', {
+      const response = await fetch(`${API_BASE_URL}/api/hospitals`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

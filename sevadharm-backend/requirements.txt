@@ -9,3 +9,6 @@ google-generativeai
 sentry-sdk
 slowapi
 python-multipart
+PyJWT
+httpx
+pytest

@@ -7,4 +7,8 @@ if (!supabaseUrl || !supabaseAnonKey) {
   throw new Error('Missing Supabase environment variables in React frontend.');
 }
 
+if (supabaseAnonKey.includes('your_')) {
+  console.warn('VITE_SUPABASE_ANON_KEY is still a placeholder in .env; live Supabase queries and auth will fail.');
+}
+
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);

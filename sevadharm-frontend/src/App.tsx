@@ -17,11 +17,10 @@ import SevaAIBot from './components/SevaAIBot';
 import DoctorsSection from './components/DoctorsSection';
 import SymptomChecker from './components/SymptomChecker';
 import PrescriptionAnalyzer from './components/PrescriptionAnalyzer';
-import MedicineStore from './components/MedicineStore';
 import HospitalLocator from './components/HospitalLocator';
+import MedicineStore from './components/MedicineStore';
 import DiagnosticCenter from './components/DiagnosticCenter';
 import MedicalHistoryView from './components/MedicalHistoryView';
-import EmergencySOS from './components/EmergencySOS';
 import AdminPage from './components/AdminPage';
 import UserProfileModal from './components/UserProfileModal';
 import DoctorDashboard from './components/DoctorDashboard';
@@ -35,18 +34,12 @@ import MaintenanceOverlay from './components/MaintenanceOverlay'; // ADDED: Main
 import iconTriage from '@/assets/icons/icon_triage.png';
 import iconDoctor from '@/assets/icons/icon_doctor.png';
 import iconPrescription from '@/assets/icons/icon_prescription.png';
-import iconReminder from '@/assets/icons/icon_reminder.png';
 import iconHospital from '@/assets/icons/icon_hospital.png';
 import iconLab from '@/assets/icons/icon_lab.png';
 import iconTranslator from '@/assets/icons/icon_translator.png';
 import iconPassport from '@/assets/icons/icon_passport.png';
 import iconProfile from '@/assets/icons/icon_profile.png';
-import iconEmergency from '@/assets/icons/icon_emergency.png';
 import logoImg from '@/assets/logo.png';
-
-// --- Initialize Supabase Client ---
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://mcngpubbgfwirhmafezv.supabase.co';
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || 'your_actual_supabase_anon_key';
 
 export default function App() {
   // Navigation & Auth
@@ -70,9 +63,7 @@ export default function App() {
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isSevaAiOpen, setIsSevaAiOpen] = useState(false);
   const [isReminderDismissed, setIsReminderDismissed] = useState(false);
-  
-  // ADDED: Maintenance Mode State (Set to true to activate frosted glass lock)
-  const [isUnderMaintenance, setIsUnderMaintenance] = useState(true);
+  const isUnderMaintenance = import.meta.env.VITE_MAINTENANCE_MODE === 'true';
   
   const [userBookings, setUserBookings] = useState<Booking[]>([]);
   const [specialtyFilter, setSpecialtyFilter] = useState('');
@@ -96,24 +87,79 @@ export default function App() {
     height: '' as number | '',
   });
 
+  const ensureUserMetadata = (u: any): UserProfile | null => {
+    if (!u) return null;
+    const role = u.role || 'patient';
+    if (!u.userId) {
+      const prefix = role === 'doctor' ? 'SD-DOC' : role === 'pharmacy' ? 'SD-PHM' : 'SD-PAT';
+      u.userId = `${prefix}-${Math.floor(10000 + Math.random() * 90000)}`;
+    }
+    if (role === 'patient' && (!u.familyMembers || u.familyMembers.length === 0)) {
+      u.familyMembers = [
+        {
+          id: u.userId,
+          name: u.name || 'Primary Patient',
+          relationship: 'Self',
+          age: u.age || 38,
+          gender: 'Male',
+          bloodGroup: u.bloodGroup || 'B+',
+          allergies: u.allergies || 'Penicillin',
+          profilePic: u.profilePic || u.avatar_url
+        },
+        {
+          id: 'SD-PAT-88215',
+          name: 'Pooja Kumar',
+          relationship: 'Spouse',
+          age: 35,
+          gender: 'Female',
+          bloodGroup: 'A+',
+          allergies: 'None',
+          profilePic: '/avatars/patient-woman.jpg'
+        },
+        {
+          id: 'SD-PAT-88216',
+          name: 'Aarav Kumar',
+          relationship: 'Child',
+          age: 9,
+          gender: 'Male',
+          bloodGroup: 'B+',
+          allergies: 'Peanuts',
+          profilePic: '/avatars/patient-boy.jpg'
+        },
+        {
+          id: 'SD-PAT-88217',
+          name: 'Savitri Devi',
+          relationship: 'Parent',
+          age: 64,
+          gender: 'Female',
+          bloodGroup: 'O+',
+          chronicConditions: 'Hypertension',
+          profilePic: '/avatars/patient-woman.jpg'
+        }
+      ];
+    }
+    return u;
+  };
+
+  const handleUpdateCurrentUser = (updated: Partial<UserProfile>) => {
+    setCurrentUser(prev => {
+      if (!prev) return null;
+      return { ...prev, ...updated };
+    });
+  };
+
   // --- Supabase Session Listener ---
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
-      const demoUser = localStorage.getItem('demo_user');
-      if (demoUser) {
-        try {
-          setCurrentUser(JSON.parse(demoUser));
-        } catch (e) {
-          console.error('Failed to parse demo user');
-        }
-      } else if (session?.user) {
-        setCurrentUser({
+      if (session?.user) {
+        const u = ensureUserMetadata({
           id: session.user.id,
           name: session.user.user_metadata?.full_name || 'Patient',
           email: session.user.email || '',
           mobile: session.user.user_metadata?.mobile || '',
           role: session.user.user_metadata?.role || 'patient',
-        } as unknown as UserProfile);
+        });
+        setCurrentUser(u);
       } else {
         setCurrentUser(null);
       }
@@ -121,22 +167,18 @@ export default function App() {
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      const demoUser = localStorage.getItem('demo_user');
-      if (demoUser) {
-        try {
-          setCurrentUser(JSON.parse(demoUser));
-        } catch (e) {
-          setCurrentUser(null);
-        }
-      } else if (session?.user) {
-        setCurrentUser((prev) => ({
-          ...prev,
-          id: session.user.id,
-          name: session.user.user_metadata?.full_name || 'Patient',
-          email: session.user.email || '',
-          mobile: session.user.user_metadata?.mobile || '',
-          role: session.user.user_metadata?.role || 'patient',
-        } as unknown as UserProfile));
+      if (session?.user) {
+        setCurrentUser((prev) => {
+          const base = {
+            ...prev,
+            id: session.user.id,
+            name: session.user.user_metadata?.full_name || 'Patient',
+            email: session.user.email || '',
+            mobile: session.user.user_metadata?.mobile || '',
+            role: session.user.user_metadata?.role || 'patient',
+          };
+          return ensureUserMetadata(base);
+        });
       } else {
         setCurrentUser(null);
       }
@@ -144,6 +186,16 @@ export default function App() {
 
     return () => subscription.unsubscribe();
   }, []);
+
+  useEffect(() => {
+    if (activePage === 'portal' && portalTab === 'dashboard') {
+      if (currentUser?.role === 'doctor') {
+        navigate('/portal/doctor-dashboard', { replace: true });
+      } else if (currentUser?.role === 'pharmacy') {
+        navigate('/portal/pharmacy-dashboard', { replace: true });
+      }
+    }
+  }, [currentUser, activePage, portalTab, navigate]);
 
   useEffect(() => {
     if (currentUser && isProfileEditOpen) {
@@ -192,7 +244,6 @@ export default function App() {
 
   const handleLogOut = async () => {
     await supabase.auth.signOut();
-    localStorage.removeItem('demo_user');
     setCurrentUser(null);
     setIsReminderDismissed(false);
     navigate('/');
@@ -205,11 +256,6 @@ export default function App() {
   const handleBookSpecialty = (specialty: string) => {
     setSpecialtyFilter(specialty);
     navigate('/portal/doctors');
-    setIsSevaAiOpen(false);
-  };
-
-  const handleActivateSOS = () => {
-    navigate('/portal/emergency');
     setIsSevaAiOpen(false);
   };
 
@@ -326,7 +372,7 @@ export default function App() {
                 }
               }}
               onEnterModule={(tab) => {
-                if (!currentUser && tab !== 'symptoms' && tab !== 'emergency' && tab !== 'hospitals') {
+                if (!currentUser && tab !== 'symptoms' && tab !== 'hospitals') {
                   navigate('/login'); 
                 } else {
                   handleEnterModule(tab);
@@ -407,6 +453,7 @@ export default function App() {
             exit={{ opacity: 0 }}
             className="flex-1 flex flex-col min-h-screen"
           >
+            {portalTab !== 'doctor-dashboard' && portalTab !== 'pharmacy-dashboard' && (
             <header className="glass-panel h-20 px-6 md:px-12 flex items-center justify-between sticky top-0 z-30">
               <div
                 onClick={() => navigate('/')}
@@ -422,8 +469,21 @@ export default function App() {
               <div className="hidden lg:flex items-center gap-6">
                 {currentUser && (
                   <div className="flex items-center gap-3">
-                    <div className="space-y-1">
-                      <span className="text-[9px] font-bold text-neutral-400 uppercase tracking-widest block">Clinical Registry</span>
+                    <div
+                      onClick={() => setIsProfileViewOpen(true)}
+                      className="w-9 h-9 rounded-2xl bg-[#fdfaf6] border border-[#f0dac5] flex items-center justify-center text-brand font-bold text-xs shrink-0 overflow-hidden cursor-pointer shadow-xs hover:border-brand transition-all"
+                      title="Open Profile"
+                    >
+                      {currentUser.profilePic || currentUser.avatar_url ? (
+                        <img src={currentUser.profilePic || currentUser.avatar_url} alt="" className="w-full h-full object-cover" />
+                      ) : (
+                        <User className="w-4 h-4 text-neutral-400" />
+                      )}
+                    </div>
+                    <div className="space-y-0.5">
+                      <span className="text-[9px] font-mono font-bold text-neutral-400 uppercase tracking-widest block">
+                        {currentUser.userId || 'Clinical Registry'}
+                      </span>
                       <div className="flex items-center gap-2">
                         <span className="text-xs font-bold text-neutral-700">
                           {currentUser.role === 'doctor' ? 'Doctor: ' : currentUser.role === 'pharmacy' ? 'Pharmacy: ' : 'Patient: '}
@@ -468,9 +528,13 @@ export default function App() {
                     <button
                       onClick={() => setIsProfileViewOpen(true)}
                       className="px-2.5 md:px-3.5 py-2 glass-btn-secondary text-neutral-800 rounded-2xl text-xs font-bold uppercase tracking-widest cursor-pointer flex items-center gap-1.5"
-                      title="View Patient Profile"
+                      title="View Profile"
                     >
-                      <User className="w-3.5 h-3.5" />
+                      {currentUser.profilePic || currentUser.avatar_url ? (
+                        <img src={currentUser.profilePic || currentUser.avatar_url} alt="" className="w-4 h-4 rounded-full object-cover" />
+                      ) : (
+                        <User className="w-3.5 h-3.5" />
+                      )}
                       <span className="hidden sm:inline text-[10px]">Profile</span>
                     </button>
 
@@ -492,7 +556,8 @@ export default function App() {
                 )}
               </div>
             </header>
-            <main className="flex-1 max-w-7xl w-full mx-auto p-6 md:p-10">
+            )}
+            <main className={portalTab === 'doctor-dashboard' || portalTab === 'pharmacy-dashboard' ? 'w-full h-screen overflow-hidden p-0' : 'flex-1 max-w-7xl w-full mx-auto p-6 md:p-10'}>
               <AnimatePresence mode="wait">
                 {portalTab === 'dashboard' && (
                   <motion.div
@@ -509,7 +574,7 @@ export default function App() {
                           Namaste, <span className="italic font-serif text-brand font-medium">{currentUser?.name || 'Patient'}</span>!
                         </h2>
                         <p className="text-neutral-500 text-sm max-w-xl leading-normal">
-                          Welcome back to SevaDharam. Use Seva AI to screen symptoms, consult panel doctors, parse diagnostics, and secure emergency ambulance dispatches.
+                          Welcome back to SevaDharam. Use Seva AI to screen symptoms, consult panel doctors, analyze diagnostics, and access hospital bed tracking.
                         </p>
                       </div>
                       <button
@@ -539,7 +604,7 @@ export default function App() {
                     )}
                     <div className="space-y-4">
                       <span className="text-xs font-bold text-neutral-400 uppercase tracking-widest block">Explore Healthcare Suites</span>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                         {[
                           {
                             title: 'Online Symptom Checker',
@@ -561,12 +626,6 @@ export default function App() {
                             desc: 'Upload your prescription online to read medicines, dosages, and instructions with AI-powered assistance.',
                             icon: iconPrescription,
                             action: () => navigate('/portal/prescription'),
-                          },
-                          {
-                            title: 'Medicine Reminders',
-                            desc: 'Track formulations, configure alarms, and avoid dosage gaps.',
-                            icon: iconReminder,
-                            action: () => navigate('/portal/medicine'),
                           },
                           {
                             title: 'Nearby Hospitals Locator',
@@ -597,12 +656,6 @@ export default function App() {
                             desc: 'Fulfill details to customize specialized dosage parameters.',
                             icon: iconProfile,
                             action: () => setIsProfileEditOpen(true),
-                          },
-                          {
-                            title: 'Emergency SOS Protocol',
-                            desc: 'Immediate automated ambulance dispatch with arrival ETA.',
-                            icon: iconEmergency,
-                            action: () => navigate('/portal/emergency'),
                           },
                         ].map((suite, idx) => (
                           <div
@@ -641,7 +694,6 @@ export default function App() {
                   <motion.div key="portal-symptoms" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
                     <SymptomChecker
                       onBookSpecialty={handleBookSpecialty}
-                      onActivateSOS={handleActivateSOS}
                       onBackToDashboard={() => navigate('/portal/dashboard')}
                       currentUser={currentUser}
                     />
@@ -666,17 +718,16 @@ export default function App() {
                     />
                   </motion.div>
                 )}
-                {portalTab === 'medicine' && (
-                  <motion.div key="portal-medicine" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-                    <MedicineStore onBackToDashboard={() => navigate('/portal/dashboard')} />
-                  </motion.div>
-                )}
                 {portalTab === 'hospitals' && (
                   <motion.div key="portal-hospitals" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
                     <HospitalLocator
                       onBackToDashboard={() => navigate('/portal/dashboard')}
-                      onActivateSOS={handleActivateSOS}
                     />
+                  </motion.div>
+                )}
+                {portalTab === 'medicine' && (
+                  <motion.div key="portal-medicine" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+                    <MedicineStore onBackToDashboard={() => navigate('/portal/dashboard')} />
                   </motion.div>
                 )}
                 {portalTab === 'diagnostics' && (
@@ -689,19 +740,29 @@ export default function App() {
                     <MedicalHistoryView currentUser={currentUser} onBackToDashboard={() => navigate('/portal/dashboard')} />
                   </motion.div>
                 )}
-                {portalTab === 'emergency' && (
-                  <motion.div key="portal-emergency" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-                    <EmergencySOS onBackToDashboard={() => navigate('/portal/dashboard')} />
-                  </motion.div>
-                )}
                 {portalTab === 'admin' && (
                   <motion.div key="portal-admin" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
                     <AdminPage onBackToDashboard={() => navigate('/portal/dashboard')} />
                   </motion.div>
                 )}
-                {portalTab === 'doctor-dashboard' && currentUser && (
-                  <motion.div key="portal-doctor-dashboard" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-                    <DoctorDashboard />
+                {portalTab === 'doctor-dashboard' && (
+                  <motion.div key="portal-doctor-dashboard" className="w-full h-full" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+                    <DoctorDashboard
+                      currentUser={currentUser}
+                      onLogout={handleLogOut}
+                      onNavigateHome={() => navigate('/')}
+                      onNavigatePatient={() => navigate('/portal/dashboard')}
+                    />
+                  </motion.div>
+                )}
+                {portalTab === 'pharmacy-dashboard' && (
+                  <motion.div key="portal-pharmacy-dashboard" className="w-full h-full" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+                    <PharmacyDashboard currentUser={currentUser} />
+                  </motion.div>
+                )}
+                {portalTab === 'pharmacy-dashboard' && currentUser && (
+                  <motion.div key="portal-pharmacy-dashboard" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+                    <PharmacyDashboard currentUser={currentUser} />
                   </motion.div>
                 )}
                 {portalTab === 'complete-profile' && (
@@ -718,6 +779,7 @@ export default function App() {
                 )}
               </AnimatePresence>
             </main>
+            {portalTab !== 'doctor-dashboard' && portalTab !== 'pharmacy-dashboard' && (
             <footer className="bg-[var(--color-navy)] text-white py-6 px-6 text-center text-xs mt-auto">
               <div className="flex items-center justify-center gap-2 mb-1.5 font-bold uppercase tracking-wider text-[10px] text-white/80">
                 <ShieldCheck className="w-4 h-4 text-brand" />
@@ -740,6 +802,7 @@ export default function App() {
                 </button>
               </div>
             </footer>
+            )}
           </motion.div>
         )}
       </AnimatePresence>
@@ -1074,7 +1137,6 @@ export default function App() {
         isOpen={isSevaAiOpen}
         onToggle={() => setIsSevaAiOpen(!isSevaAiOpen)}
         onBookSpecialty={handleBookSpecialty}
-        onActivateSOS={handleActivateSOS}
         currentUser={currentUser}
       />
 
@@ -1086,6 +1148,7 @@ export default function App() {
             currentUser={currentUser}
             completionPercent={completionPercent}
             onEditClick={() => setIsProfileEditOpen(true)}
+            onUpdateUser={handleUpdateCurrentUser}
           />
         )}
       </AnimatePresence>

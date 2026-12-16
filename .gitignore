@@ -90,3 +90,6 @@ pip-wheel-metadata/
 
 *.sqlite3
 *.db
+.vercel
+.env*
+Demo ui/

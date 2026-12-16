@@ -21,7 +21,7 @@ interface Hospital {
   lng?: number;
 }
 
-export default function HospitalLocator({ onBackToDashboard, onActivateSOS }: { onBackToDashboard: () => void; onActivateSOS: () => void }) {
+export default function HospitalLocator({ onBackToDashboard }: { onBackToDashboard: () => void }) {
   const mapRef = useRef<HTMLDivElement>(null);
   const [hospitals, setHospitals] = useState<Hospital[]>([]);
   const [selectedHospital, setSelectedHospital] = useState<Hospital | null>(null);
@@ -35,6 +35,8 @@ export default function HospitalLocator({ onBackToDashboard, onActivateSOS }: { 
   const mapInstanceRef = useRef<any>(null);
   const directionsRendererRef = useRef<any>(null);
   const markersRef = useRef<any[]>([]);
+  const mapsApiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined;
+  const hasValidMapsKey = Boolean(mapsApiKey && !mapsApiKey.includes('your_'));
 
   // 1. Fetch live hospitals WITH exact GPS coordinates
   useEffect(() => {
@@ -97,9 +99,9 @@ export default function HospitalLocator({ onBackToDashboard, onActivateSOS }: { 
 
   // 3. Initialize Google Map
   useEffect(() => {
-    if (!userLocation || !mapRef.current || !selectedHospital) return;
+    if (!userLocation || !mapRef.current || !selectedHospital || !hasValidMapsKey) return;
 
-    setOptions({ key: import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '', v: 'weekly' });
+    setOptions({ key: mapsApiKey as string, v: 'weekly' });
 
     Promise.all([
       importLibrary('maps'), importLibrary('routes'), importLibrary('marker'), importLibrary('geocoding')
@@ -266,7 +268,15 @@ export default function HospitalLocator({ onBackToDashboard, onActivateSOS }: { 
                   )}
                 </div>
 
-                <div ref={mapRef} className="w-full h-72 rounded-2xl border border-neutral-200 overflow-hidden shadow-inner bg-neutral-100" />
+                {hasValidMapsKey ? (
+                  <div ref={mapRef} className="w-full h-72 rounded-2xl border border-neutral-200 overflow-hidden shadow-inner bg-neutral-100" />
+                ) : (
+                  <div className="w-full h-72 rounded-2xl border-2 border-dashed border-neutral-200 bg-neutral-50 flex flex-col items-center justify-center p-6 text-center space-y-2">
+                    <MapPin className="w-7 h-7 text-neutral-400" />
+                    <p className="text-xs font-bold text-neutral-700">Google Maps API Key Not Configured</p>
+                    <p className="text-[11px] text-neutral-500">Set <code className="font-mono">VITE_GOOGLE_MAPS_API_KEY</code> in <code className="font-mono">sevadharm-frontend/.env</code> to enable live map &amp; routing.</p>
+                  </div>
+                )}
               </div>
 
               <div className="space-y-3 pt-2">
@@ -274,9 +284,9 @@ export default function HospitalLocator({ onBackToDashboard, onActivateSOS }: { 
                   <PhoneCall className="w-4 h-4 text-brand" /> Call Registry: {selectedHospital.phone}
                 </a>
 
-                <button onClick={onActivateSOS} className="w-full py-3.5 bg-gradient-to-r from-red-600 to-red-500 hover:opacity-95 text-white text-xs font-bold uppercase tracking-wider rounded-2xl shadow-lg shadow-red-500/20 transition-all flex items-center justify-center gap-2 cursor-pointer">
-                  <AlertTriangle className="w-4 h-4" /> Call Emergency Ambulance
-                </button>
+                <a href="tel:108" className="w-full py-3.5 bg-gradient-to-r from-red-600 to-red-500 hover:opacity-95 text-white text-xs font-bold uppercase tracking-wider rounded-2xl shadow-lg shadow-red-500/20 transition-all flex items-center justify-center gap-2 cursor-pointer">
+                  <AlertTriangle className="w-4 h-4" /> Call National Ambulance (108)
+                </a>
               </div>
             </>
           ) : (

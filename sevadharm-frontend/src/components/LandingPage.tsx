@@ -5,19 +5,17 @@ import {
   Stethoscope, Microscope, Pill, FileText,
   MapPin, Clock, History, UserCheck, AlertTriangle, Sparkles, ChevronRight, BookOpen, Volume2, Menu, X, Loader2
 } from 'lucide-react';
-import { TESTIMONIALS, BLOGS } from '../data'; 
+import { BLOGS } from '../data'; 
 import { supabase } from '../supabase'; 
 import heroDoctor from '@/assets/hero-doctor.png';
 import iconTriage from '@/assets/icons/icon_triage.png';
 import iconDoctor from '@/assets/icons/icon_doctor.png';
 import iconPrescription from '@/assets/icons/icon_prescription.png';
-import iconReminder from '@/assets/icons/icon_reminder.png';
 import iconHospital from '@/assets/icons/icon_hospital.png';
 import iconLab from '@/assets/icons/icon_lab.png';
 import iconTranslator from '@/assets/icons/icon_translator.png';
 import iconPassport from '@/assets/icons/icon_passport.png';
 import iconProfile from '@/assets/icons/icon_profile.png';
-import iconEmergency from '@/assets/icons/icon_emergency.png';
 import logoImg from '@/assets/logo.png';
 
 interface LandingPageProps {
@@ -56,7 +54,7 @@ export default function LandingPage({
           .select('*')
           .eq('role', 'doctor')
           .eq('verification_status', 'verified')
-          .limit(3) // Only grab the top 3 for the home page
+          .limit(3) 
           .order('created_at', { ascending: false });
 
         if (error) throw error;
@@ -140,13 +138,11 @@ export default function LandingPage({
     { title: 'Online Symptom Checker', icon: iconTriage, desc: 'Check your symptoms instantly with AI-powered analysis and get guidance on the next steps.', tab: 'symptoms', color: 'text-brand bg-brand-soft border-brand/20' },
     { title: 'Doctor Consultations', icon: iconDoctor, desc: 'Schedule certified practitioners across General or Advance tiers.', tab: 'doctors', color: 'text-indigo-600 bg-indigo-50 border-indigo-100' },
     { title: 'Online Prescription Reader', icon: iconPrescription, desc: 'Upload your prescription online to read medicines, dosages, and instructions with AI-powered assistance.', tab: 'prescription', color: 'text-emerald-600 bg-emerald-50 border-emerald-100' },
-    { title: 'Medicine Reminders', icon: iconReminder, desc: 'Track formulations, configure alarms, and avoid dosage gaps.', tab: 'medicine', color: 'text-amber-600 bg-amber-50 border-amber-100' },
     { title: 'Nearby Hospitals Locator', icon: iconHospital, desc: 'View distance metrics and real-time bed count tracking.', tab: 'hospitals', color: 'text-blue-600 bg-blue-50 border-blue-100' },
     { title: 'Diagnostic Labs Index', icon: iconLab, desc: 'Book blood/fever kits for home sample collection.', tab: 'diagnostics', color: 'text-purple-600 bg-purple-50 border-purple-100' },
     { title: 'Lab Report Analyzer', icon: iconTranslator, desc: 'Upload your lab reports to understand test results, key health indicators, and what they may mean.', tab: 'diagnostics', color: 'text-teal-600 bg-teal-50 border-teal-100' },
     { title: 'Medical History', icon: iconPassport, desc: 'Timeline storage for all clinical history, bills and prescriptions.', tab: 'history', color: 'text-neutral-700 bg-neutral-100 border-neutral-200' },
-    { title: 'Complete Patient Profile', icon: iconProfile, desc: 'Fulfill details to customize specialized dosage parameters.', tab: 'history', color: 'text-fuchsia-600 bg-fuchsia-50 border-fuchsia-100' },
-    { title: 'Emergency SOS Protocol', icon: iconEmergency, desc: 'Immediate automated ambulance dispatch with arrival ETA.', tab: 'emergency', color: 'text-emergency bg-emergency-soft border-emergency-soft' }
+    { title: 'Complete Patient Profile', icon: iconProfile, desc: 'Fulfill details to customize specialized dosage parameters.', tab: 'history', color: 'text-fuchsia-600 bg-fuchsia-50 border-fuchsia-100' }
   ];
 
   return (
@@ -293,21 +289,8 @@ export default function LandingPage({
             </button>
           </motion.div>
 
-          {/* Stats Grid */}
-          <motion.div variants={itemVariants} className="grid grid-cols-1 sm:grid-cols-3 gap-6 pt-12 border-t border-neutral-100 max-w-lg">
-            <div className="flex flex-col">
-              <span className="text-3xl font-light tracking-tight text-neutral-900">100%</span>
-              <span className="text-[10px] uppercase tracking-widest text-neutral-400 font-bold mt-1">HIPAA Secure</span>
-            </div>
-            <div className="flex flex-col">
-              <span className="text-3xl font-light tracking-tight text-neutral-900">12k+</span>
-              <span className="text-[10px] uppercase tracking-widest text-neutral-400 font-bold mt-1">Cured Patients</span>
-            </div>
-            <div className="flex flex-col">
-              <span className="text-3xl font-light tracking-tight text-neutral-900">4.9★</span>
-              <span className="text-[10px] uppercase tracking-widest text-neutral-400 font-bold mt-1">User Rating</span>
-            </div>
-          </motion.div>
+          {/* FAKE STATS REMOVED FOR COMPLIANCE */}
+
         </motion.div>
 
         {/* Right side interactive graphic simulation */}
@@ -345,7 +328,7 @@ export default function LandingPage({
           <h2 className="text-3xl font-light tracking-tight text-neutral-900">AI-Powered Healthcare Ecosystem</h2>
           <span className="text-xs font-mono font-bold text-brand uppercase tracking-widest block">VIRTUAL HEALTHCARE SERVICES</span>
           <p className="text-neutral-500 text-xs leading-normal">
-            Everything your family requires to monitor health parameters, purchase genuine formulations, and request immediate emergency responders.
+            Everything your family requires to monitor health parameters, consult certified physicians, analyze prescriptions, and track clinical care.
           </p>
         </motion.div>
 
@@ -354,7 +337,7 @@ export default function LandingPage({
           initial="hidden"
           whileInView="visible"
           viewport={{ once: true, margin: "-80px" }}
-          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
         >
           {services.map((serv, idx) => (
             <motion.div
@@ -426,8 +409,22 @@ export default function LandingPage({
                 <Loader2 className="w-8 h-8 animate-spin" />
               </div>
             ) : featuredDoctors.length === 0 ? (
-              <div className="col-span-full py-12 text-center border-2 border-dashed border-neutral-200 rounded-3xl text-neutral-500 text-sm">
-                No doctors currently verified in the public registry.
+              <div className="col-span-full py-14 text-center border-2 border-dashed border-brand/20 bg-brand-light/30 rounded-3xl flex flex-col items-center justify-center space-y-4">
+                <div className="w-16 h-16 bg-white rounded-full flex items-center justify-center shadow-sm">
+                  <Stethoscope className="w-8 h-8 text-brand" />
+                </div>
+                <div>
+                  <h3 className="text-xl font-extrabold text-neutral-900">No Verified Doctors Available Yet</h3>
+                  <p className="text-neutral-500 text-sm max-w-md mx-auto mt-2 leading-relaxed">
+                    Verified practitioners will appear here once their profiles are approved in the directory.
+                  </p>
+                </div>
+                <button
+                  onClick={() => onEnterModule('doctors')}
+                  className="px-5 py-2.5 rounded-full bg-brand hover:bg-brand-hover text-white text-xs font-bold tracking-wider uppercase transition-colors cursor-pointer"
+                >
+                  Open Doctors Directory
+                </button>
               </div>
             ) : (
               featuredDoctors.map(doctor => (
@@ -573,54 +570,6 @@ export default function LandingPage({
         </motion.div>
       </motion.section>
 
-      {/* 6. TESTIMONIALS CAROUSEL */}
-      <motion.section
-        className="bg-neutral-50 py-20 border-y border-neutral-100"
-        initial="hidden"
-        whileInView="visible"
-        viewport={{ once: true, margin: "-80px" }}
-        variants={sectionPopVariants}
-      >
-        <div className="max-w-7xl mx-auto px-6 md:px-12 space-y-12">
-          <motion.div
-            className="text-center space-y-1"
-            initial={{ opacity: 0, y: 20, scale: 0.96 }}
-            whileInView={{ opacity: 1, y: 0, scale: 1 }}
-            viewport={{ once: true }}
-            transition={{ type: 'spring', stiffness: 80, damping: 16 }}
-          >
-            <h3 className="text-2xl md:text-3xl font-light tracking-tight text-neutral-900">What Our Families Say</h3>
-            <span className="text-xs font-mono font-bold text-brand uppercase tracking-widest block">PATIENT SATISFACTION INDEX</span>
-          </motion.div>
-
-          <motion.div
-            initial="hidden"
-            whileInView="visible"
-            viewport={{ once: true, margin: "-80px" }}
-            variants={containerVariants}
-            className="grid grid-cols-1 md:grid-cols-3 gap-6"
-          >
-            {TESTIMONIALS.map((t, idx) => (
-              <motion.div
-                key={idx}
-                variants={cardPopVariants}
-                whileHover={{ y: -6, borderColor: 'var(--color-brand)', boxShadow: '0 12px 30px -10px rgba(224, 90, 16, 0.1)' }}
-                className="p-6 bg-white/80 backdrop-blur-2xl border border-neutral-100 rounded-2xl shadow-sm space-y-4 transition-all"
-              >
-                <p className="text-xs text-neutral-500 leading-relaxed italic">"{t.text}"</p>
-
-                <div className="flex items-center gap-3 border-t border-neutral-100 pt-4">
-                  <img src={t.avatar} alt="" className="w-10 h-10 rounded-full object-cover" />
-                  <div>
-                    <h5 className="font-bold text-xs text-neutral-800 uppercase tracking-wider">{t.name}</h5>
-                    <p className="text-[9px] text-neutral-400 font-bold uppercase tracking-wider">{t.role}</p>
-                  </div>
-                </div>
-              </motion.div>
-            ))}
-          </motion.div>
-        </div>
-      </motion.section>
 
       {/* 7. CURATED HEALTH BLOGS */}
       <motion.section
@@ -709,16 +658,17 @@ export default function LandingPage({
               <li><button onClick={() => onEnterModule('symptoms')} className="hover:text-brand cursor-pointer text-left">Symptom Evaluator</button></li>
               <li><button onClick={() => onEnterModule('doctors')} className="hover:text-brand cursor-pointer text-left">Practitioners Index</button></li>
               <li><button onClick={() => onEnterModule('prescription')} className="hover:text-brand cursor-pointer text-left">AI Script Decipher</button></li>
-              <li><button onClick={() => onEnterModule('medicine')} className="hover:text-brand cursor-pointer text-left">Pharmacy & Alarms</button></li>
+              <li><button onClick={() => onEnterModule('history')} className="hover:text-brand cursor-pointer text-left">Medical History</button></li>
             </ul>
           </div>
 
           <div className="space-y-2">
-            <h5 className="text-xs font-bold uppercase tracking-wider text-neutral-400">Emergency Operations</h5>
+            <h5 className="text-xs font-bold uppercase tracking-wider text-neutral-400">Clinical Care</h5>
             <ul className="text-xs text-neutral-400 space-y-1.5">
-              <li><button onClick={() => onEnterModule('emergency')} className="hover:text-brand text-emergency cursor-pointer text-left">🚨 SOS Protocol Dispatch</button></li>
               <li><button onClick={() => onEnterModule('hospitals')} className="hover:text-brand cursor-pointer text-left">Beds occupancy Index</button></li>
               <li><button onClick={() => onEnterModule('diagnostics')} className="hover:text-brand cursor-pointer text-left">Home Lab phlebotomists</button></li>
+              <li><button onClick={() => onEnterModule('diagnostics')} className="hover:text-brand cursor-pointer text-left">Lab Report Analyzer</button></li>
+              <li><button onClick={() => onEnterModule('history')} className="hover:text-brand cursor-pointer text-left">Patient Health Passport</button></li>
             </ul>
           </div>
 
