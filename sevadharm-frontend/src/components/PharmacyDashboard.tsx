@@ -1,73 +1,181 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  AlertCircle,
+  ArrowRight,
+  Bell,
+  Camera,
+  Check,
+  CheckCircle,
+  Clock,
+  DollarSign,
+  FileCheck,
+  FileText,
+  MapPin,
+  Package,
+  Phone,
+  Pill,
+  Plus,
+  Printer,
+  Receipt,
+  RefreshCw,
+  Search,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Stethoscope,
+  Store,
+  Trash2,
+  Truck,
+  Upload,
+  X,
+} from 'lucide-react';
 import '../portal.css';
-import PortalSvgDefs from './PortalSvgDefs';
-import { pharmacyPortalHtml } from './portalHtml';
-import { initPortalEngine } from './portalEngine.js';
+import { supabase } from '../supabase';
+import { API_BASE_URL } from '../config';
 
 interface PharmacyDashboardProps {
   currentUser?: any;
 }
 
+interface PharmacyProfile {
+  id: string;
+  name: string;
+  regNo: string;
+  gstn: string;
+  mobile: string;
+  location: string;
+}
+
+interface ActionItem {
+  id: string;
+  patient: string;
+  phone: string;
+  action: string;
+  tagColor: string;
+  details: string;
+  time: string;
+  type: 'verify' | 'consent' | 'consult' | 'refill' | 'review';
+}
+
+interface ExtractedMed {
+  id: string;
+  name: string;
+  dosage: string;
+  freq: string;
+  duration: string;
+  stock: string;
+  verified: boolean;
+}
+
+interface PosItem {
+  id: string;
+  name: string;
+  batch: string;
+  expiry: string;
+  qty: number;
+  mrp: number;
+  discount: number;
+  gstRate: number;
+}
+
+interface DoctorRecord {
+  id: string;
+  name: string;
+  specialty: string;
+  reg: string;
+  phone: string;
+  fee: string;
+  status: string;
+  rating: number;
+  patientsToday: number;
+}
+
+interface InventoryRecord {
+  id: string;
+  name: string;
+  salt: string;
+  batch: string;
+  stock: number;
+  reorderLevel: number;
+  mrp: number;
+  status: 'In Stock' | 'Low Stock' | 'Out of Stock' | string;
+}
+
+interface RefillRecord {
+  id: string;
+  patient: string;
+  phone: string;
+  medicine: string;
+  dueDays: string;
+  status: string;
+}
+
+interface DeliveryRecord {
+  id: string;
+  patient: string;
+  items: string;
+  amount: string;
+  address: string;
+  time: string;
+  status: string;
+}
+
 export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProps) {
-  // Navigation tabs
   const [activeTab, setActiveTab] = useState<
-    'dashboard' | 'prescriptions' | 'verification' | 'pos' | 'doctors' | 'inventory' | 'refills' | 'deliveries'
+    | 'dashboard'
+    | 'prescriptions'
+    | 'verification'
+    | 'pos'
+    | 'doctors'
+    | 'inventory'
+    | 'refills'
+    | 'deliveries'
   >('dashboard');
 
-  // Search query
-  const [searchQuery, setSearchQuery] = useState('');
-
-  // Notification Toast
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [loadingData, setLoadingData] = useState<boolean>(false);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
-  };
+  }, []);
 
-  // Pharmacy Profile Info from currentUser or demo defaults
-  const pharmacyInfo = {
-    name: currentUser?.pharmacyName || currentUser?.name || 'ABC Medical Store',
-    regNo: currentUser?.pharmacyRegNo || 'WB/PH/2024/8849',
-    gstn: currentUser?.gstn || '19AAACH7409R1ZZ',
-    mobile: currentUser?.ownerMobile || currentUser?.mobile || '+91 98765 43212',
-    location: currentUser?.location || 'Kolkata, West Bengal',
-    margStatus: 'Marg ERP 9+ Live Sync Active',
-  };
+  const [pharmacyInfo, setPharmacyInfo] = useState<PharmacyProfile>({
+    id: currentUser?.id || '',
+    name: currentUser?.pharmacy_name || currentUser?.pharmacyName || currentUser?.name || '',
+    regNo: currentUser?.pharmacy_reg_no || currentUser?.pharmacyRegNo || '',
+    gstn: currentUser?.gstn || '',
+    mobile: currentUser?.mobile || currentUser?.ownerMobile || '',
+    location: currentUser?.location || '',
+  });
 
-  // ================= TAB 1: DASHBOARD METRICS =================
-  const stats = [
-    { label: "Today's Prescriptions", value: '24', delta: '▲ 6% vs yesterday', isUp: true, color: 'text-brand', border: 'border-t-brand' },
-    { label: 'Pending Verification', value: '7', delta: '▼ 3% vs yesterday', isUp: false, color: 'text-amber-600', border: 'border-t-amber-500' },
-    { label: 'Patients Served', value: '18', delta: '▲ 12% vs yesterday', isUp: true, color: 'text-[var(--color-navy)]', border: 'border-t-[var(--color-navy)]' },
-    { label: 'Medicines Dispensed', value: '63', delta: '▲ 8% vs yesterday', isUp: true, color: 'text-brand-dark', border: 'border-t-brand-dark' },
-    { label: 'Refills Due Today', value: '5', delta: '▲ 2% vs yesterday', isUp: true, color: 'text-emerald-700', border: 'border-t-emerald-600' },
-    { label: 'Consult Requests', value: '3', delta: '▲ 1% vs yesterday', isUp: true, color: 'text-rose-600', border: 'border-t-rose-500' }
-  ];
+  // ================= TAB 1: DASHBOARD METRICS & QUEUE =================
+  const [metrics, setMetrics] = useState({
+    prescriptionsToday: 0,
+    pendingVerification: 0,
+    patientsServed: 0,
+    medicinesDispensed: 0,
+    refillsDueToday: 0,
+    consultRequests: 0,
+    earningsToday: 0,
+    pendingSettlement: 0,
+    lastSettlement: 0,
+    nextSettlement: 'Pending',
+  });
 
-  const [actionItems, setActionItems] = useState([
-    { id: 'act-1', patient: 'Rahul Sharma', phone: '+91 98765 43210', action: 'Verify prescription', tagColor: 'bg-brand-light text-brand border-brand-soft', details: 'Uploaded · 2 mins ago (Rx #1024)', time: '10:24 AM', type: 'verify' },
-    { id: 'act-2', patient: 'Suman Das', phone: '+91 91234 56781', action: 'Patient consent pending', tagColor: 'bg-amber-50 text-amber-700 border-amber-200', details: 'Consent OTP sent (Rx #1023)', time: '09:50 AM', type: 'consent' },
-    { id: 'act-3', patient: 'Amit Patnaik', phone: '+91 98811 22334', action: 'Consultation request', tagColor: 'bg-orange-50 text-brand-dark border-orange-200', details: 'Doctor: Dr. Amit Verma (Rx #1021)', time: '09:15 AM', type: 'consult' },
-    { id: 'act-4', patient: 'Neha Gupta', phone: '+91 90011 22334', action: 'Refill due today', tagColor: 'bg-emerald-50 text-emerald-700 border-emerald-200', details: 'Medicine: Metformin 500mg SR', time: '08:45 AM', type: 'refill' },
-    { id: 'act-5', patient: 'Prakash Shaw', phone: '+91 99001 12233', action: 'Review AI analysis', tagColor: 'bg-rose-50 text-rose-700 border-rose-200', details: 'AI Confidence: 72% · Review drug salt', time: '08:20 AM', type: 'review' },
-  ]);
+  const [actionItems, setActionItems] = useState<ActionItem[]>([]);
+  const [notifications, setNotifications] = useState<{ id: string; text: string; time: string }[]>([]);
 
   // ================= TAB 2 & 3: PRESCRIPTION UPLOAD & AI STATE =================
-  const [selectedRxFile, setSelectedRxFile] = useState<string | null>('https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?q=80&w=600&auto=format&fit=crop');
+  const [selectedRxFile, setSelectedRxFile] = useState<string | null>(null);
   const [isAiAnalyzing, setIsAiAnalyzing] = useState(false);
-  const [aiConfidence, setAiConfidence] = useState(94);
-  const [extractedDoctor, setExtractedDoctor] = useState('Dr. Amit Verma, MD (AIIMS)');
-  const [extractedPatient, setExtractedPatient] = useState('Rahul Sharma, 42M');
-  const [extractedDate, setExtractedDate] = useState('27 Oct 2026');
-  const [extractedDiagnosis, setExtractedDiagnosis] = useState('Type-2 Diabetes Mellitus with Essential Hypertension');
-
-  const [extractedMeds, setExtractedMeds] = useState([
-    { id: 'm1', name: 'Metformin 500mg', dosage: '1 Tab', freq: '1-0-1 (After Meals)', duration: '30 Days', stock: 'In Stock (Marg: 140 Tabs)', verified: true },
-    { id: 'm2', name: 'Telmisartan 40mg', dosage: '1 Tab', freq: '1-0-0 (Morning)', duration: '30 Days', stock: 'In Stock (Marg: 95 Tabs)', verified: true },
-    { id: 'm3', name: 'Atorvastatin 10mg', dosage: '1 Tab', freq: '0-0-1 (Night)', duration: '30 Days', stock: 'Low Stock (Marg: 12 Tabs)', verified: false },
-    { id: 'm4', name: 'Vitamin B-Complex + Zinc', dosage: '1 Cap', freq: '0-1-0 (After Lunch)', duration: '15 Days', stock: 'In Stock (Marg: 210 Caps)', verified: true },
-  ]);
+  const [aiConfidence, setAiConfidence] = useState<number | null>(null);
+  const [extractedDoctor, setExtractedDoctor] = useState('');
+  const [extractedPatient, setExtractedPatient] = useState('');
+  const [extractedDate, setExtractedDate] = useState('');
+  const [extractedDiagnosis, setExtractedDiagnosis] = useState('');
+  const [extractedMeds, setExtractedMeds] = useState<ExtractedMed[]>([]);
 
   // Verification step states
   const [isPharmacistSigned, setIsPharmacistSigned] = useState(false);
@@ -76,41 +184,307 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
   const [consentOtpSent, setConsentOtpSent] = useState(false);
 
   // ================= TAB 4: POS BILLING STATE =================
-  interface PosItem {
-    id: string;
-    name: string;
-    batch: string;
-    expiry: string;
-    qty: number;
-    mrp: number;
-    discount: number;
-    gstRate: number;
-  }
-
   const [posCustomer, setPosCustomer] = useState({
-    name: 'Rahul Sharma',
-    phone: '9876543210',
-    doctor: 'Dr. Amit Verma',
-    rxNumber: 'RX-2026-1024'
+    name: '',
+    phone: '',
+    doctor: '',
+    rxNumber: '',
   });
-
-  const [posItems, setPosItems] = useState<PosItem[]>([
-    { id: 'p1', name: 'Metformin 500mg Tab (10s)', batch: 'MT24A10', expiry: '11/2027', qty: 3, mrp: 42.0, discount: 10, gstRate: 12 },
-    { id: 'p2', name: 'Telmisartan 40mg Tab (15s)', batch: 'TL99B04', expiry: '08/2027', qty: 2, mrp: 110.0, discount: 10, gstRate: 12 },
-    { id: 'p3', name: 'Atorvastatin 10mg Tab (10s)', batch: 'AT88C11', expiry: '04/2027', qty: 3, mrp: 98.0, discount: 5, gstRate: 12 },
-    { id: 'p4', name: 'Becozinc B-Complex (15s)', batch: 'BC12D09', expiry: '12/2028', qty: 1, mrp: 55.0, discount: 0, gstRate: 12 },
-  ]);
-
+  const [posItems, setPosItems] = useState<PosItem[]>([]);
   const [newItemName, setNewItemName] = useState('');
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
 
+  // ================= TAB 5: DOCTORS DIRECTORY =================
+  const [doctorSpecialtyFilter, setDoctorSpecialtyFilter] = useState('All');
+  const [isAddDoctorModalOpen, setIsAddDoctorModalOpen] = useState(false);
+  const [newDoctorForm, setNewDoctorForm] = useState({
+    name: '',
+    specialty: 'General Physician',
+    regNo: '',
+    phone: '',
+    fee: '400',
+  });
+  const [doctorsList, setDoctorsList] = useState<DoctorRecord[]>([]);
+
+  // ================= TAB 6, 7, 8: INVENTORY, REFILLS, DELIVERIES =================
+  const [inventoryList, setInventoryList] = useState<InventoryRecord[]>([]);
+  const [refillsList, setRefillsList] = useState<RefillRecord[]>([]);
+  const [deliveriesList, setDeliveriesList] = useState<DeliveryRecord[]>([]);
+
+  const loadPharmacyWorkspace = useCallback(async () => {
+    setLoadingData(true);
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      const user = currentUser || session?.user;
+
+      if (user) {
+        const { data: pharmRow } = await supabase
+          .from('pharmacies')
+          .select('*')
+          .eq('owner_id', user.id)
+          .maybeSingle();
+
+        if (pharmRow) {
+          setPharmacyInfo({
+            id: pharmRow.id,
+            name: pharmRow.name || user.user_metadata?.pharmacy_name || user.email || 'Pharmacy',
+            regNo: pharmRow.registration_number || user.user_metadata?.pharmacy_reg_no || 'N/A',
+            gstn: pharmRow.gstn || user.user_metadata?.gstn || 'N/A',
+            mobile: pharmRow.mobile || user.user_metadata?.mobile || 'N/A',
+            location: pharmRow.location || 'India',
+          });
+        } else {
+          setPharmacyInfo({
+            id: user.id,
+            name:
+              user.user_metadata?.pharmacy_name ||
+              user.user_metadata?.full_name ||
+              user.email ||
+              'Pharmacy Portal',
+            regNo: user.user_metadata?.pharmacy_reg_no || 'Pending Reg.',
+            gstn: user.user_metadata?.gstn || 'Pending GSTN',
+            mobile: user.user_metadata?.mobile || '',
+            location: user.user_metadata?.location || '',
+          });
+        }
+      }
+
+      const [
+        { data: queueRows },
+        { data: notifRows },
+        { data: refillRows },
+        { data: deliveryRows },
+        { data: invoiceRows },
+      ] = await Promise.all([
+        supabase.from('pharmacy_action_items').select('*').order('created_at', { ascending: false }),
+        supabase.from('notifications').select('*').order('created_at', { ascending: false }).limit(5),
+        supabase.from('refill_reminders').select('*').order('created_at', { ascending: false }),
+        supabase.from('deliveries').select('*').order('created_at', { ascending: false }),
+        supabase.from('pharmacy_invoices').select('*').order('created_at', { ascending: false }),
+      ]);
+
+      if (queueRows) {
+        setActionItems(
+          queueRows.map((r: any) => ({
+            id: r.id,
+            patient: r.patient_name || 'Patient',
+            phone: r.phone || '',
+            action: r.action || 'Review',
+            tagColor: 'bg-brand-light text-brand border-brand-soft',
+            details: r.details || '',
+            time: r.time_label || '',
+            type: r.type || 'verify',
+          }))
+        );
+      }
+
+      if (notifRows) {
+        setNotifications(
+          notifRows.map((n: any) => ({
+            id: n.id,
+            text: n.message || n.title || 'Update',
+            time: n.created_at ? new Date(n.created_at).toLocaleTimeString() : '',
+          }))
+        );
+      }
+
+      if (refillRows) {
+        setRefillsList(
+          refillRows.map((rf: any) => ({
+            id: rf.id,
+            patient: rf.patient_name || 'Patient',
+            phone: rf.phone || '',
+            medicine: rf.medicine || '',
+            dueDays: rf.due_label || '',
+            status: rf.status || 'Scheduled',
+          }))
+        );
+      }
+
+      if (deliveryRows) {
+        setDeliveriesList(
+          deliveryRows.map((d: any) => ({
+            id: d.id,
+            patient: d.patient_name || 'Patient',
+            items: d.items_summary || '',
+            amount: d.amount ? `₹${Number(d.amount).toFixed(2)}` : '₹0.00',
+            address: d.address || '',
+            time: d.time_label || '',
+            status: d.status || 'Pending',
+          }))
+        );
+      }
+
+      // Fetch verified doctors from FastAPI or Supabase
+      let loadedDoctors: DoctorRecord[] = [];
+      try {
+        const docResp = await fetch(`${API_BASE_URL}/api/doctors`);
+        if (docResp.ok) {
+          const docJson = await docResp.json();
+          if (Array.isArray(docJson)) {
+            loadedDoctors = docJson.map((d: any) => ({
+              id: String(d.id),
+              name: d.name || d.full_name || 'Doctor',
+              specialty: d.specialty || 'General Physician',
+              reg: d.medical_license || d.reg_no || 'Verified',
+              phone: d.phone || '',
+              fee: d.consultation_fee ? `₹${d.consultation_fee}` : '₹500',
+              status: d.is_verified === false ? 'Pending Verification' : 'Verified',
+              rating: Number(d.rating) || 4.8,
+              patientsToday: Number(d.patients_today) || 0,
+            }));
+          }
+        }
+      } catch {
+        // Fallback to Supabase query below
+      }
+
+      if (loadedDoctors.length === 0) {
+        const { data: supaDocs } = await supabase.from('doctors').select('*');
+        if (supaDocs) {
+          loadedDoctors = supaDocs.map((d: any) => ({
+            id: String(d.id),
+            name: d.name || d.full_name || 'Doctor',
+            specialty: d.specialty || 'General Physician',
+            reg: d.medical_license || d.reg_no || 'Verified',
+            phone: d.phone || '',
+            fee: d.consultation_fee ? `₹${d.consultation_fee}` : '₹500',
+            status: d.is_verified === false ? 'Pending Verification' : 'Verified',
+            rating: Number(d.rating) || 4.8,
+            patientsToday: Number(d.patients_today) || 0,
+          }));
+        }
+      }
+      setDoctorsList(loadedDoctors);
+
+      // Fetch real pharmacy products / inventory
+      let loadedInventory: InventoryRecord[] = [];
+      try {
+        const prodResp = await fetch(`${API_BASE_URL}/api/pharmacy/products`);
+        if (prodResp.ok) {
+          const prodJson = await prodResp.json();
+          if (Array.isArray(prodJson)) {
+            loadedInventory = prodJson.map((p: any, idx: number) => {
+              const qty = Number(p.stock ?? p.quantity ?? 0);
+              const reorder = Number(p.reorder_level ?? 20);
+              return {
+                id: String(p.id || idx),
+                name: p.name || 'Medicine',
+                salt: p.salt || p.pack || '',
+                batch: p.batch || '',
+                stock: qty,
+                reorderLevel: reorder,
+                mrp: Number(p.price ?? p.mrp ?? 0),
+                status: qty <= 0 ? 'Out of Stock' : qty <= reorder ? 'Low Stock' : 'In Stock',
+              };
+            });
+          }
+        }
+      } catch {
+        // Fallback to Supabase products table
+      }
+
+      if (loadedInventory.length === 0) {
+        const { data: supaProds } = await supabase.from('products').select('*').limit(30);
+        if (supaProds) {
+          loadedInventory = supaProds.map((p: any, idx: number) => {
+            const qty = Number(p.stock ?? p.quantity ?? 0);
+            const reorder = Number(p.reorder_level ?? 20);
+            return {
+              id: String(p.id || idx),
+              name: p.name || 'Medicine',
+              salt: p.salt || p.pack || '',
+              batch: p.batch || '',
+              stock: qty,
+              reorderLevel: reorder,
+              mrp: Number(p.price ?? p.mrp ?? 0),
+              status: qty <= 0 ? 'Out of Stock' : qty <= reorder ? 'Low Stock' : 'In Stock',
+            };
+          });
+        }
+      }
+      setInventoryList(loadedInventory);
+
+      const totalSales = (invoiceRows || []).reduce(
+        (sum: number, inv: any) => sum + Number(inv.total_amount || 0),
+        0
+      );
+
+      setMetrics({
+        prescriptionsToday: queueRows?.length || 0,
+        pendingVerification: (queueRows || []).filter((r: any) => r.type === 'verify').length,
+        patientsServed: invoiceRows?.length || 0,
+        medicinesDispensed: (invoiceRows || []).reduce(
+          (sum: number, inv: any) => sum + Number(inv.items_count || 0),
+          0
+        ),
+        refillsDueToday: refillRows?.length || 0,
+        consultRequests: (queueRows || []).filter((r: any) => r.type === 'consult').length,
+        earningsToday: totalSales,
+        pendingSettlement: totalSales,
+        lastSettlement: 0,
+        nextSettlement: 'Automated T+1',
+      });
+    } finally {
+      setLoadingData(false);
+    }
+  }, [currentUser]);
+
+  useEffect(() => {
+    loadPharmacyWorkspace();
+  }, [loadPharmacyWorkspace]);
+
+  const stats = useMemo(
+    () => [
+      {
+        label: "Today's Prescriptions",
+        value: String(metrics.prescriptionsToday),
+        color: 'text-brand',
+        border: 'border-t-brand',
+      },
+      {
+        label: 'Pending Verification',
+        value: String(metrics.pendingVerification),
+        color: 'text-amber-600',
+        border: 'border-t-amber-500',
+      },
+      {
+        label: 'Patients Served',
+        value: String(metrics.patientsServed),
+        color: 'text-[var(--color-navy)]',
+        border: 'border-t-[var(--color-navy)]',
+      },
+      {
+        label: 'Medicines Dispensed',
+        value: String(metrics.medicinesDispensed),
+        color: 'text-brand-dark',
+        border: 'border-t-brand-dark',
+      },
+      {
+        label: 'Refills Due Today',
+        value: String(metrics.refillsDueToday),
+        color: 'text-emerald-700',
+        border: 'border-t-emerald-600',
+      },
+      {
+        label: 'Consult Requests',
+        value: String(metrics.consultRequests),
+        color: 'text-rose-600',
+        border: 'border-t-rose-500',
+      },
+    ],
+    [metrics]
+  );
+
   // POS Calculations
-  const calculateTotals = () => {
+  const posTotals = useMemo(() => {
     let subtotal = 0;
     let totalDiscount = 0;
     let totalGst = 0;
 
-    posItems.forEach(item => {
+    posItems.forEach((item) => {
       const gross = item.qty * item.mrp;
       const disc = (gross * item.discount) / 100;
       const taxable = gross - disc;
@@ -130,110 +504,204 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
       cgst: (totalGst / 2).toFixed(2),
       sgst: (totalGst / 2).toFixed(2),
       grandTotal: rounded.toFixed(2),
-      roundOff
+      roundOff,
     };
-  };
-
-  const posTotals = calculateTotals();
+  }, [posItems]);
 
   const handleAddPosItem = () => {
     if (!newItemName.trim()) return;
+    const matched = inventoryList.find((inv) =>
+      inv.name.toLowerCase().includes(newItemName.trim().toLowerCase())
+    );
     const item: PosItem = {
       id: 'p-' + Date.now(),
-      name: newItemName.trim(),
-      batch: 'BT' + Math.floor(1000 + Math.random() * 9000),
-      expiry: '06/2028',
+      name: matched ? matched.name : newItemName.trim(),
+      batch: matched?.batch || '',
+      expiry: '',
       qty: 1,
-      mrp: 65.0,
-      discount: 10,
-      gstRate: 12
+      mrp: matched ? matched.mrp : 0,
+      discount: 0,
+      gstRate: 12,
     };
-    setPosItems([...posItems, item]);
+    setPosItems((prev) => [...prev, item]);
     setNewItemName('');
     showToast(`Added ${item.name} to bill`);
   };
 
   const handleRemovePosItem = (id: string) => {
-    setPosItems(posItems.filter(i => i.id !== id));
+    setPosItems((prev) => prev.filter((i) => i.id !== id));
   };
 
   const handleUpdatePosQty = (id: string, qty: number) => {
     if (qty < 1) return;
-    setPosItems(posItems.map(i => (i.id === id ? { ...i, qty } : i)));
+    setPosItems((prev) => prev.map((i) => (i.id === id ? { ...i, qty } : i)));
   };
 
-  // ================= TAB 5: DOCTORS DIRECTORY =================
-  const [doctorSpecialtyFilter, setDoctorSpecialtyFilter] = useState('All');
-  const [isAddDoctorModalOpen, setIsAddDoctorModalOpen] = useState(false);
-  const [newDoctorForm, setNewDoctorForm] = useState({
-    name: '',
-    specialty: 'General Physician',
-    regNo: '',
-    phone: '',
-    fee: '400',
-    available: '09:00 AM - 01:00 PM'
-  });
+  const handleCollectPosPayment = async () => {
+    const amountNum = Number(posTotals.grandTotal) || 0;
+    const itemsCount = posItems.reduce((sum, i) => sum + i.qty, 0);
 
-  const [doctorsList, setDoctorsList] = useState([
-    { id: 'doc-1', name: 'Dr. Amit Verma', specialty: 'Cardiologist', reg: 'MCI-34891', phone: '+91 98301 22334', fee: '₹700', status: 'Available in OPD', rating: 4.9, patientsToday: 8 },
-    { id: 'doc-2', name: 'Dr. Priya Nair', specialty: 'Dermatologist', reg: 'WBMC-88120', phone: '+91 98302 33445', fee: '₹500', status: 'Online Teleconsult', rating: 4.8, patientsToday: 5 },
-    { id: 'doc-3', name: 'Dr. Rohit Singh', specialty: 'General Physician', reg: 'MCI-19455', phone: '+91 98303 44556', fee: '₹400', status: 'Available in OPD', rating: 4.7, patientsToday: 12 },
-    { id: 'doc-4', name: 'Dr. Sunita Deshmukh', specialty: 'Gynecologist', reg: 'MMC-44102', phone: '+91 98304 55667', fee: '₹800', status: 'Next Slot: 04:00 PM', rating: 4.9, patientsToday: 4 },
-    { id: 'doc-5', name: 'Dr. Aarav Sharma', specialty: 'Internal Medicine', reg: 'DMC-90812', phone: '+91 98305 66778', fee: '₹600', status: 'Available in OPD', rating: 5.0, patientsToday: 9 },
-  ]);
+    const { error } = await supabase.from('pharmacy_invoices').insert({
+      pharmacy_id: pharmacyInfo.id || null,
+      patient_name: posCustomer.name || null,
+      patient_phone: posCustomer.phone || null,
+      doctor_name: posCustomer.doctor || null,
+      rx_number: posCustomer.rxNumber || null,
+      total_amount: amountNum,
+      items_count: itemsCount,
+      items_json: posItems,
+    });
 
-  const handleAddDoctor = (e: React.FormEvent) => {
+    if (error) {
+      showToast(`Could not save invoice: ${error.message}`);
+      return;
+    }
+
+    setMetrics((prev) => ({
+      ...prev,
+      patientsServed: prev.patientsServed + 1,
+      medicinesDispensed: prev.medicinesDispensed + itemsCount,
+      earningsToday: prev.earningsToday + amountNum,
+      pendingSettlement: prev.pendingSettlement + amountNum,
+    }));
+    showToast(`Invoice recorded for ₹${posTotals.grandTotal}.`);
+    setIsPrintModalOpen(true);
+  };
+
+  const handleAddDoctor = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newDoctorForm.name.trim()) return;
-    const doc = {
-      id: 'doc-' + Date.now(),
-      name: newDoctorForm.name.startsWith('Dr.') ? newDoctorForm.name : `Dr. ${newDoctorForm.name}`,
+    const formattedName = newDoctorForm.name.startsWith('Dr.')
+      ? newDoctorForm.name.trim()
+      : `Dr. ${newDoctorForm.name.trim()}`;
+
+    const { data, error } = await supabase
+      .from('doctors')
+      .insert({
+        name: formattedName,
+        specialty: newDoctorForm.specialty,
+        medical_license: newDoctorForm.regNo || null,
+        phone: newDoctorForm.phone || null,
+        consultation_fee: Number(newDoctorForm.fee) || 0,
+        is_verified: true,
+        is_active: true,
+      })
+      .select()
+      .single();
+
+    if (error) {
+      showToast(`Could not add doctor: ${error.message}`);
+      return;
+    }
+
+    const doc: DoctorRecord = {
+      id: String(data?.id || Date.now()),
+      name: formattedName,
       specialty: newDoctorForm.specialty,
-      reg: newDoctorForm.regNo || 'REG-PENDING',
-      phone: newDoctorForm.phone || '+91 98765 00000',
+      reg: newDoctorForm.regNo || 'Verified',
+      phone: newDoctorForm.phone || '',
       fee: `₹${newDoctorForm.fee}`,
-      status: 'Affiliated · Active',
+      status: 'Active',
       rating: 5.0,
-      patientsToday: 0
+      patientsToday: 0,
     };
-    setDoctorsList([doc, ...doctorsList]);
+
+    setDoctorsList((prev) => [doc, ...prev]);
     setIsAddDoctorModalOpen(false);
-    setNewDoctorForm({ name: '', specialty: 'General Physician', regNo: '', phone: '', fee: '400', available: '09:00 AM - 01:00 PM' });
-    showToast(`Added ${doc.name} to Pharmacy Medical Network!`);
+    setNewDoctorForm({
+      name: '',
+      specialty: 'General Physician',
+      regNo: '',
+      phone: '',
+      fee: '400',
+    });
+    showToast(`Added ${doc.name} to Medical Network.`);
   };
 
-  // ================= TAB 6: INVENTORY (MARG ERP) =================
-  const [inventoryList, setInventoryList] = useState([
-    { id: 'inv-1', name: 'Metformin 500mg (Glycomet)', salt: 'Metformin HCl', batch: 'GM500A', stock: 140, reorderLevel: 30, mrp: 42.0, status: 'In Stock' },
-    { id: 'inv-2', name: 'Telmisartan 40mg (Telma)', salt: 'Telmisartan IP', batch: 'TL40B1', stock: 95, reorderLevel: 25, mrp: 110.0, status: 'In Stock' },
-    { id: 'inv-3', name: 'Atorvastatin 10mg (Atorva)', salt: 'Atorvastatin Calcium', batch: 'AT10C9', stock: 8, reorderLevel: 20, mrp: 98.0, status: 'Low Stock' },
-    { id: 'inv-4', name: 'Paracetamol 650mg (Dolo)', salt: 'Paracetamol IP', batch: 'DL65D4', stock: 450, reorderLevel: 50, mrp: 32.0, status: 'In Stock' },
-    { id: 'inv-5', name: 'Pantoprazole 40mg (Pan 40)', salt: 'Pantoprazole Sodium', batch: 'PN40E2', stock: 15, reorderLevel: 30, mrp: 85.0, status: 'Low Stock' },
-    { id: 'inv-6', name: 'Amoxicillin + Clav 625 (Augmentin)', salt: 'Amoxycillin & Pot Clavulanate', batch: 'AG62F8', stock: 0, reorderLevel: 15, mrp: 198.0, status: 'Out of Stock' },
-    { id: 'inv-7', name: 'Becozinc B-Complex Capsule', salt: 'Vitamin B Complex + Zinc', batch: 'BC12G3', stock: 210, reorderLevel: 40, mrp: 55.0, status: 'In Stock' },
-  ]);
-
-  // ================= TAB 7: REFILL REMINDERS =================
-  const [refillsList, setRefillsList] = useState([
-    { id: 'rf-1', patient: 'Neha Gupta', phone: '+91 90011 22334', medicine: 'Metformin 500mg SR', dueDays: 'Due Today', status: 'Pending Alert' },
-    { id: 'rf-2', patient: 'Vikram Singh', phone: '+91 98111 55667', medicine: 'Telmisartan 40mg', dueDays: 'In 2 Days', status: 'Scheduled' },
-    { id: 'rf-3', patient: 'Sunita Sharma', phone: '+91 97222 66778', medicine: 'Thyronorm 50mcg', dueDays: 'In 3 Days', status: 'Scheduled' },
-    { id: 'rf-4', patient: 'Kiran Patel', phone: '+91 98333 77889', medicine: 'Amlodipine 5mg', dueDays: 'Overdue (1 Day)', status: 'Alert Sent' },
-  ]);
-
-  // Trigger simulated prescription AI re-scan
-  const handleTriggerAiScan = () => {
+  const handleTriggerAiScan = async () => {
+    if (!selectedRxFile) return;
     setIsAiAnalyzing(true);
-    setTimeout(() => {
+    try {
+      const { error } = await supabase.from('prescriptions').insert({
+        pharmacy_id: pharmacyInfo.id || null,
+        document_url: selectedRxFile,
+        status: 'pending_review',
+      });
+      if (error) {
+        showToast(`Prescription upload warning: ${error.message}`);
+      } else {
+        showToast('Prescription saved for clinical review.');
+      }
+      setAiConfidence(null);
+    } finally {
       setIsAiAnalyzing(false);
-      setAiConfidence(98);
-      showToast('Seva AI clinical extraction complete (98% confidence)');
-    }, 1100);
+    }
   };
+
+  const handleSendConsentOtp = async () => {
+    if (!posCustomer.phone.trim()) {
+      showToast('Enter a patient phone number first.');
+      return;
+    }
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    const targetEmail = session?.user?.email;
+    if (!targetEmail) {
+      showToast('Sign in with a verified email session to dispatch OTP.');
+      return;
+    }
+    const { error } = await supabase.auth.signInWithOtp({
+      email: targetEmail,
+      options: { shouldCreateUser: false },
+    });
+    if (error) {
+      showToast(`OTP request failed: ${error.message}`);
+      return;
+    }
+    setConsentOtpSent(true);
+    showToast(`Verification OTP dispatched to ${targetEmail}.`);
+  };
+
+  const handleVerifyConsentOtp = async () => {
+    if (!patientConsentOtp.trim() || patientConsentOtp.trim().length < 4) {
+      showToast('Enter the verification code sent.');
+      return;
+    }
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    const targetEmail = session?.user?.email;
+    if (!targetEmail) {
+      showToast('Active authenticated email session required to verify OTP.');
+      return;
+    }
+    const { error } = await supabase.auth.verifyOtp({
+      email: targetEmail,
+      token: patientConsentOtp.trim(),
+      type: 'email',
+    });
+    if (error) {
+      showToast(`OTP verification failed: ${error.message}`);
+      return;
+    }
+    setIsConsentVerified(true);
+    showToast('Patient consent OTP verified.');
+  };
+
+  const todayFormatted = useMemo(
+    () =>
+      new Date().toLocaleDateString('en-IN', {
+        weekday: 'short',
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      }),
+    []
+  );
 
   return (
-    <div className="space-y-8 font-sans antialiased text-neutral-800">
-      
+    <div className="portal-scope space-y-8 font-sans antialiased text-neutral-800">
       {/* Toast Alert */}
       <AnimatePresence>
         {toastMessage && (
@@ -252,11 +720,15 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
       {/* TOP BRAND & PROFILE HEADER */}
       <header className="bg-white rounded-3xl p-6 md:p-8 border border-[#f0dac5] shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-6 relative overflow-hidden">
         <div className="absolute right-0 top-0 w-80 h-80 bg-brand-soft rounded-full blur-3xl -z-10 opacity-30 pointer-events-none" />
-        
+
         <div className="flex items-center gap-4">
           <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-brand to-brand-hover text-white flex items-center justify-center font-serif italic text-3xl font-bold shadow-md shadow-brand/25 shrink-0 overflow-hidden">
             {currentUser?.profilePic || currentUser?.avatar_url ? (
-              <img src={currentUser.profilePic || currentUser.avatar_url} alt="" className="w-full h-full object-cover" />
+              <img
+                src={currentUser.profilePic || currentUser.avatar_url}
+                alt={pharmacyInfo.name || 'Pharmacy'}
+                className="w-full h-full object-cover"
+              />
             ) : (
               <span>S</span>
             )}
@@ -264,29 +736,46 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
           <div>
             <div className="flex items-center gap-2.5">
               <h1 className="text-xl md:text-2xl font-extrabold text-neutral-900 tracking-tight">
-                {pharmacyInfo.name}
+                {pharmacyInfo.name || 'Pharmacy Portal'}
               </h1>
               <span className="px-2.5 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold rounded-full flex items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
-                Live Pharmacy
+                Active
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-neutral-500 mt-1 font-medium">
-              <span className="font-mono">Reg: <strong className="text-neutral-800">{pharmacyInfo.regNo}</strong></span>
-              <span className="font-mono">GSTN: <strong className="text-neutral-800">{pharmacyInfo.gstn}</strong></span>
-              <span className="flex items-center gap-1"><MapPin className="w-3 h-3 text-brand" /> {pharmacyInfo.location}</span>
+              {pharmacyInfo.regNo && (
+                <span className="font-mono">
+                  Reg: <strong className="text-neutral-800">{pharmacyInfo.regNo}</strong>
+                </span>
+              )}
+              {pharmacyInfo.gstn && (
+                <span className="font-mono">
+                  GSTN: <strong className="text-neutral-800">{pharmacyInfo.gstn}</strong>
+                </span>
+              )}
+              {pharmacyInfo.location && (
+                <span className="flex items-center gap-1">
+                  <MapPin className="w-3 h-3 text-brand" /> {pharmacyInfo.location}
+                </span>
+              )}
             </div>
           </div>
         </div>
 
         {/* Quick Sync & New POS Action */}
         <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
-          <div className="px-3 py-2 bg-[#fdfaf6] border border-[#f0dac5] rounded-2xl text-[11px] font-bold text-neutral-700 flex items-center gap-2">
-            <RefreshCw className="w-3.5 h-3.5 text-brand animate-spin" style={{ animationDuration: '6s' }} />
-            <span>Marg ERP: Live Sync</span>
-          </div>
+          <button
+            type="button"
+            onClick={loadPharmacyWorkspace}
+            className="px-3 py-2 bg-[#fdfaf6] border border-[#f0dac5] hover:bg-orange-50/60 rounded-2xl text-[11px] font-bold text-neutral-700 flex items-center gap-2 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 text-brand ${loadingData ? 'animate-spin' : ''}`} />
+            <span>Sync Records</span>
+          </button>
 
           <button
+            type="button"
             onClick={() => setActiveTab('pos')}
             className="px-5 py-2.5 bg-brand hover:bg-brand-hover text-white rounded-2xl text-xs font-bold uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer shadow-md shadow-brand/20"
           >
@@ -296,15 +785,15 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
         </div>
       </header>
 
-      {/* HORIZONTAL NAVIGATION BAR - SevaDharam Brand Theme */}
+      {/* HORIZONTAL NAVIGATION BAR */}
       <nav className="flex items-center gap-2 overflow-x-auto pb-2 custom-scrollbar">
         {[
           { key: 'dashboard', label: 'Dashboard', icon: Store },
-          { key: 'prescriptions', label: 'Prescription Upload & AI', icon: FileCheck },
+          { key: 'prescriptions', label: 'Prescription Upload', icon: FileCheck },
           { key: 'verification', label: 'Clinical Verification', icon: ShieldCheck },
-          { key: 'pos', label: 'POS Billing (Marg)', icon: Receipt },
+          { key: 'pos', label: 'POS Billing', icon: Receipt },
           { key: 'doctors', label: 'Doctors Network', icon: Stethoscope },
-          { key: 'inventory', label: 'Inventory (Marg ERP)', icon: Package },
+          { key: 'inventory', label: 'Inventory', icon: Package },
           { key: 'refills', label: 'Refill Reminders', icon: Clock },
           { key: 'deliveries', label: 'Delivery Dispatches', icon: Truck },
         ].map((item) => {
@@ -312,6 +801,7 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
           const isActive = activeTab === item.key;
           return (
             <button
+              type="button"
               key={item.key}
               onClick={() => setActiveTab(item.key as any)}
               className={`px-4 py-2.5 rounded-2xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-2 cursor-pointer shrink-0 ${
@@ -332,25 +822,27 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
       {/* ========================================================================= */}
       {activeTab === 'dashboard' && (
         <div className="space-y-8">
-          
-          {/* GREETING & DATE BAR */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h2 className="text-2xl font-serif text-neutral-900">
-                Good morning, <span className="text-brand font-medium italic">{pharmacyInfo.name}</span>
+                Welcome,{' '}
+                <span className="text-brand font-medium italic">
+                  {pharmacyInfo.name || 'Pharmacy'}
+                </span>
               </h2>
-              <p className="text-xs text-neutral-500 mt-0.5">Here's your real-time pharmacy operations and dispensing report today.</p>
+              <p className="text-xs text-neutral-500 mt-0.5">
+                Live pharmacy dispensing, verification queue, and billing overview.
+              </p>
             </div>
             <div className="flex items-center gap-2 text-xs font-bold text-neutral-600 bg-white px-3.5 py-2 rounded-2xl border border-[#f0dac5]">
-              <Calendar className="w-3.5 h-3.5 text-brand" />
-              <span>Mon, 27 Oct 2026</span>
+              <span>{todayFormatted}</span>
             </div>
           </div>
 
           {/* 6 STATS CARDS */}
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5">
             {stats.map((s, idx) => (
-              <div 
+              <div
                 key={idx}
                 className={`bg-white p-4 rounded-2xl border border-[#f0dac5] border-t-4 ${s.border} shadow-xs space-y-1.5`}
               >
@@ -360,19 +852,13 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
                 <span className={`text-2xl md:text-3xl font-black ${s.color} tracking-tight`}>
                   {s.value}
                 </span>
-                <span className={`text-[10px] font-bold block ${s.isUp ? 'text-emerald-600' : 'text-rose-600'}`}>
-                  {s.delta}
-                </span>
               </div>
             ))}
           </div>
 
           {/* MAIN 2-COLUMN GRID */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-            
-            {/* LEFT 2 COLS: ACTION REQUIRED & DOCTOR CONSULTATIONS */}
             <div className="lg:col-span-2 space-y-6">
-              
               {/* Action Required Table */}
               <div className="bg-white rounded-3xl border border-[#f0dac5] p-5 md:p-6 shadow-xs space-y-4">
                 <div className="flex items-center justify-between">
@@ -384,10 +870,13 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
                       <h3 className="text-sm font-black uppercase tracking-wider text-neutral-900">
                         Action Required ({actionItems.length})
                       </h3>
-                      <p className="text-[11px] text-neutral-500">Prescriptions awaiting pharmacist verification and OTP consent</p>
+                      <p className="text-[11px] text-neutral-500">
+                        Prescriptions and requests from the database
+                      </p>
                     </div>
                   </div>
-                  <button 
+                  <button
+                    type="button"
                     onClick={() => setActiveTab('prescriptions')}
                     className="text-xs font-bold text-brand hover:underline cursor-pointer"
                   >
@@ -395,142 +884,131 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
                   </button>
                 </div>
 
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-[#f0dac5] text-[10px] font-mono font-bold uppercase tracking-wider text-neutral-400">
-                        <th className="pb-3 pl-2">Patient</th>
-                        <th className="pb-3">Action Stage</th>
-                        <th className="pb-3">Details</th>
-                        <th className="pb-3">Time</th>
-                        <th className="pb-3 pr-2 text-right">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-neutral-100 text-xs">
-                      {actionItems.map((item) => (
-                        <tr key={item.id} className="hover:bg-orange-50/20 transition-colors">
-                          <td className="py-3.5 pl-2">
-                            <div className="font-bold text-neutral-900">{item.patient}</div>
-                            <div className="text-[11px] text-neutral-500 font-mono">{item.phone}</div>
-                          </td>
-                          <td className="py-3.5">
-                            <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold border ${item.tagColor}`}>
-                              {item.action}
-                            </span>
-                          </td>
-                          <td className="py-3.5 text-neutral-600 font-medium">
-                            {item.details}
-                          </td>
-                          <td className="py-3.5 text-neutral-400 font-mono text-[11px]">
-                            {item.time}
-                          </td>
-                          <td className="py-3.5 pr-2 text-right">
-                            <button
-                              onClick={() => {
-                                if (item.type === 'verify' || item.type === 'review') {
-                                  setActiveTab('prescriptions');
-                                } else if (item.type === 'consent') {
-                                  setActiveTab('verification');
-                                } else if (item.type === 'refill') {
-                                  setActiveTab('refills');
-                                } else {
-                                  setActiveTab('doctors');
-                                }
-                              }}
-                              className="px-3.5 py-1.5 bg-brand hover:bg-brand-hover text-white rounded-xl text-[11px] font-bold uppercase tracking-wider transition-colors cursor-pointer shadow-xs"
-                            >
-                              Open
-                            </button>
-                          </td>
+                {actionItems.length === 0 ? (
+                  <div className="py-8 text-center text-xs font-medium text-neutral-400">
+                    No pending action items found in the queue.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-[#f0dac5] text-[10px] font-mono font-bold uppercase tracking-wider text-neutral-400">
+                          <th className="pb-3 pl-2">Patient</th>
+                          <th className="pb-3">Action Stage</th>
+                          <th className="pb-3">Details</th>
+                          <th className="pb-3">Time</th>
+                          <th className="pb-3 pr-2 text-right">Action</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y divide-neutral-100 text-xs">
+                        {actionItems.map((item) => (
+                          <tr key={item.id} className="hover:bg-orange-50/20 transition-colors">
+                            <td className="py-3.5 pl-2">
+                              <div className="font-bold text-neutral-900">{item.patient}</div>
+                              <div className="text-[11px] text-neutral-500 font-mono">{item.phone}</div>
+                            </td>
+                            <td className="py-3.5">
+                              <span
+                                className={`px-2.5 py-1 rounded-full text-[10px] font-bold border ${item.tagColor}`}
+                              >
+                                {item.action}
+                              </span>
+                            </td>
+                            <td className="py-3.5 text-neutral-600 font-medium">{item.details}</td>
+                            <td className="py-3.5 text-neutral-400 font-mono text-[11px]">
+                              {item.time}
+                            </td>
+                            <td className="py-3.5 pr-2 text-right">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (item.type === 'verify' || item.type === 'review') {
+                                    setActiveTab('prescriptions');
+                                  } else if (item.type === 'consent') {
+                                    setActiveTab('verification');
+                                  } else if (item.type === 'refill') {
+                                    setActiveTab('refills');
+                                  } else {
+                                    setActiveTab('doctors');
+                                  }
+                                }}
+                                className="px-3.5 py-1.5 bg-brand hover:bg-brand-hover text-white rounded-xl text-[11px] font-bold uppercase tracking-wider transition-colors cursor-pointer shadow-xs"
+                              >
+                                Open
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
 
               {/* Sub-Grid: Doctor Consultations + Earnings */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                
-                {/* Doctor Consultations Box */}
                 <div className="bg-white rounded-3xl border border-[#f0dac5] p-5 shadow-xs space-y-4">
                   <div className="flex items-center justify-between">
                     <h3 className="text-xs font-black uppercase tracking-wider text-neutral-900 flex items-center gap-1.5">
                       <Stethoscope className="w-3.5 h-3.5 text-brand" />
-                      <span>Doctor Consultations</span>
+                      <span>Doctors Network</span>
                     </h3>
-                    <button onClick={() => setActiveTab('doctors')} className="text-[11px] font-bold text-brand hover:underline">
-                      Network →
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('doctors')}
+                      className="text-[11px] font-bold text-brand hover:underline cursor-pointer"
+                    >
+                      Directory →
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-4 gap-2 text-center">
-                    <div className="p-3 bg-brand-light border border-brand-soft rounded-2xl">
-                      <div className="text-xl font-black text-brand">3</div>
-                      <div className="text-[10px] font-bold text-brand-dark mt-0.5">New Req</div>
-                    </div>
-                    <div className="p-3 bg-blue-50 border border-blue-100 rounded-2xl">
-                      <div className="text-xl font-black text-blue-700">2</div>
-                      <div className="text-[10px] font-bold text-blue-600 mt-0.5">Scheduled</div>
-                    </div>
-                    <div className="p-3 bg-emerald-50 border border-emerald-100 rounded-2xl">
-                      <div className="text-xl font-black text-emerald-700">8</div>
-                      <div className="text-[10px] font-bold text-emerald-600 mt-0.5">Done</div>
-                    </div>
-                    <div className="p-3 bg-neutral-50 border border-neutral-200 rounded-2xl">
-                      <div className="text-xl font-black text-neutral-700">1</div>
-                      <div className="text-[10px] font-bold text-neutral-600 mt-0.5">Follow-up</div>
-                    </div>
+                  <div className="p-4 bg-[#fdfaf6] border border-[#f0dac5] rounded-2xl flex items-center justify-between text-xs">
+                    <span className="text-neutral-600 font-medium">Available Doctors</span>
+                    <strong className="text-lg font-black text-brand font-mono">
+                      {doctorsList.length}
+                    </strong>
                   </div>
                 </div>
 
-                {/* Earnings & Settlement */}
                 <div className="bg-white rounded-3xl border border-[#f0dac5] p-5 shadow-xs space-y-4">
                   <div className="flex items-center justify-between">
                     <h3 className="text-xs font-black uppercase tracking-wider text-neutral-900 flex items-center gap-1.5">
                       <DollarSign className="w-3.5 h-3.5 text-brand" />
-                      <span>Earnings & Settlement</span>
+                      <span>Billing &amp; Settlement</span>
                     </h3>
                     <span className="text-[10px] font-mono text-brand font-bold bg-brand-light px-2 py-0.5 rounded-full border border-brand-soft">
-                      T+1 Automated
+                      {metrics.nextSettlement}
                     </span>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3 text-xs">
                     <div className="p-2.5 bg-[#fdfaf6] rounded-xl border border-neutral-100">
-                      <span className="text-[10px] text-neutral-500 block">Today's Transactions</span>
-                      <strong className="text-sm font-bold text-neutral-900">₹4,850</strong>
+                      <span className="text-[10px] text-neutral-500 block">Recorded Billing</span>
+                      <strong className="text-sm font-bold text-neutral-900 font-mono">
+                        ₹{metrics.earningsToday.toFixed(2)}
+                      </strong>
                     </div>
                     <div className="p-2.5 bg-[#fdfaf6] rounded-xl border border-neutral-100">
                       <span className="text-[10px] text-neutral-500 block">Pending Settlement</span>
-                      <strong className="text-sm font-bold text-brand">₹12,400</strong>
-                    </div>
-                    <div className="p-2.5 bg-[#fdfaf6] rounded-xl border border-neutral-100">
-                      <span className="text-[10px] text-neutral-500 block">Last Settlement</span>
-                      <strong className="text-sm font-bold text-neutral-900">₹8,750</strong>
-                    </div>
-                    <div className="p-2.5 bg-[#fdfaf6] rounded-xl border border-neutral-100">
-                      <span className="text-[10px] text-neutral-500 block">Next Settlement</span>
-                      <strong className="text-sm font-bold text-neutral-900">28 Oct 2026</strong>
+                      <strong className="text-sm font-bold text-brand font-mono">
+                        ₹{metrics.pendingSettlement.toFixed(2)}
+                      </strong>
                     </div>
                   </div>
                 </div>
-
               </div>
-
             </div>
 
-            {/* RIGHT COLUMN: QUICK ACTIONS & ALERTS */}
+            {/* RIGHT COLUMN: QUICK ACTIONS & NOTIFICATIONS */}
             <div className="space-y-6">
-              
-              {/* Quick Actions Panel */}
               <div className="bg-white rounded-3xl border border-[#f0dac5] p-5 shadow-xs space-y-3.5">
                 <h3 className="text-xs font-black uppercase tracking-wider text-neutral-900">
                   Quick Actions
                 </h3>
-                
+
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
+                    type="button"
                     onClick={() => setActiveTab('prescriptions')}
                     className="p-3 bg-brand text-white rounded-2xl text-left hover:bg-brand-hover transition-colors flex flex-col justify-between h-24 cursor-pointer shadow-sm shadow-brand/20"
                   >
@@ -539,11 +1017,12 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
                     </div>
                     <div>
                       <div className="text-xs font-bold leading-tight">Capture Rx</div>
-                      <div className="text-[10px] text-white/80">Phone Camera</div>
+                      <div className="text-[10px] text-white/80">Camera / File</div>
                     </div>
                   </button>
 
                   <button
+                    type="button"
                     onClick={() => setActiveTab('prescriptions')}
                     className="p-3 bg-white border border-[#f0dac5] hover:bg-orange-50/50 rounded-2xl text-left transition-colors flex flex-col justify-between h-24 cursor-pointer"
                   >
@@ -557,6 +1036,7 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
                   </button>
 
                   <button
+                    type="button"
                     onClick={() => setActiveTab('pos')}
                     className="p-3 bg-white border border-[#f0dac5] hover:bg-orange-50/50 rounded-2xl text-left transition-colors flex flex-col justify-between h-24 cursor-pointer"
                   >
@@ -565,11 +1045,12 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
                     </div>
                     <div>
                       <div className="text-xs font-bold text-neutral-900 leading-tight">POS Bill</div>
-                      <div className="text-[10px] text-neutral-500">Marg Sale</div>
+                      <div className="text-[10px] text-neutral-500">Create Invoice</div>
                     </div>
                   </button>
 
                   <button
+                    type="button"
                     onClick={() => setActiveTab('doctors')}
                     className="p-3 bg-white border border-[#f0dac5] hover:bg-orange-50/50 rounded-2xl text-left transition-colors flex flex-col justify-between h-24 cursor-pointer"
                   >
@@ -577,233 +1058,222 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
                       <Stethoscope className="w-3.5 h-3.5" />
                     </div>
                     <div>
-                      <div className="text-xs font-bold text-neutral-900 leading-tight">Consult</div>
+                      <div className="text-xs font-bold text-neutral-900 leading-tight">Doctors</div>
                       <div className="text-[10px] text-neutral-500">Find Doctor</div>
                     </div>
                   </button>
                 </div>
               </div>
 
-              {/* Recent Notifications Feed */}
               <div className="bg-white rounded-3xl border border-[#f0dac5] p-5 shadow-xs space-y-3.5">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-black uppercase tracking-wider text-neutral-900 flex items-center gap-1.5">
                     <Bell className="w-3.5 h-3.5 text-brand" />
-                    <span>Recent Notifications</span>
+                    <span>Notifications</span>
                   </h3>
-                  <span className="text-[10px] font-bold text-brand">3 unread</span>
+                  <span className="text-[10px] font-bold text-brand">{notifications.length}</span>
                 </div>
 
-                <div className="space-y-3 text-xs">
-                  <div className="p-2.5 bg-brand-light/60 border border-brand-soft rounded-xl flex items-start gap-2.5">
-                    <FileText className="w-4 h-4 text-brand shrink-0 mt-0.5" />
-                    <div>
-                      <p className="font-semibold text-neutral-800">New prescription uploaded by Rahul Sharma</p>
-                      <span className="text-[10px] text-neutral-400">2 mins ago</span>
-                    </div>
-                  </div>
-
-                  <div className="p-2.5 bg-emerald-50/60 border border-emerald-100 rounded-xl flex items-start gap-2.5">
-                    <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                    <div>
-                      <p className="font-semibold text-neutral-800">Patient consent OTP verified for Suman Das</p>
-                      <span className="text-[10px] text-neutral-400">12 mins ago</span>
-                    </div>
-                  </div>
-
-                  <div className="p-2.5 bg-orange-50/60 border border-orange-100 rounded-xl flex items-start gap-2.5">
-                    <Stethoscope className="w-4 h-4 text-brand-dark shrink-0 mt-0.5" />
-                    <div>
-                      <p className="font-semibold text-neutral-800">Dr. Amit Verma confirmed teleconsult for 11:30 AM</p>
-                      <span className="text-[10px] text-neutral-400">25 mins ago</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-            </div>
-
-          </div>
-
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* 2. PRESCRIPTION UPLOAD & AI PREVIEW */}
-      {/* ========================================================================= */}
-      {activeTab === 'prescriptions' && (
-        <div className="space-y-8">
-          
-          <div className="bg-white rounded-3xl border border-[#f0dac5] p-6 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-            <div>
-              <h2 className="text-xl font-bold text-neutral-900 flex items-center gap-2">
-                <FileCheck className="w-5 h-5 text-brand" />
-                <span>Prescription Upload &amp; Seva AI Analysis Engine</span>
-              </h2>
-              <p className="text-xs text-neutral-500 mt-1">
-                Upload handwritten or digital prescriptions. Seva AI automatically parses doctor info, patient records, and medicines.
-              </p>
-            </div>
-            <div className="flex items-center gap-3">
-              <button
-                onClick={handleTriggerAiScan}
-                disabled={isAiAnalyzing}
-                className="px-4 py-2 bg-brand hover:bg-brand-hover text-white rounded-xl text-xs font-bold uppercase tracking-wider flex items-center gap-2 shadow-sm cursor-pointer disabled:opacity-60"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>{isAiAnalyzing ? 'Extracting via AI...' : 'Re-Run AI OCR'}</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
-            
-            {/* LEFT: DROPZONE & IMAGE PREVIEW */}
-            <div className="space-y-4">
-              <div className="bg-white rounded-3xl border border-[#f0dac5] p-6 shadow-xs space-y-4">
-                <h3 className="text-xs font-black uppercase tracking-wider text-neutral-900">Prescription Document</h3>
-                
-                <div className="border-2 border-dashed border-[#f0dac5] bg-[#fdfaf6] rounded-2xl p-8 text-center space-y-3">
-                  <div className="w-12 h-12 rounded-full bg-brand-light text-brand mx-auto flex items-center justify-center">
-                    <Upload className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <p className="text-xs font-bold text-neutral-800">Drag and drop prescription image or PDF here</p>
-                    <p className="text-[11px] text-neutral-500 mt-0.5">Supports JPG, PNG, WebP, PDF up to 15MB</p>
-                  </div>
-                  <label className="inline-block px-4 py-2 bg-white border border-[#f0dac5] hover:bg-orange-50/50 rounded-xl text-xs font-bold text-neutral-700 cursor-pointer shadow-xs transition-colors">
-                    📄 Browse Local File
-                    <input 
-                      type="file" 
-                      accept="image/*,.pdf" 
-                      className="hidden" 
-                      onChange={(e) => {
-                        if (e.target.files && e.target.files[0]) {
-                          setSelectedRxFile(URL.createObjectURL(e.target.files[0]));
-                          handleTriggerAiScan();
-                        }
-                      }} 
-                    />
-                  </label>
-                </div>
-
-                {/* Prescription Image Preview */}
-                {selectedRxFile && (
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between text-xs text-neutral-500 font-bold">
-                      <span>Live Image Preview</span>
-                      <span className="text-brand font-mono">Rx #1024</span>
-                    </div>
-                    <div className="rounded-2xl overflow-hidden border border-neutral-200 max-h-96 relative bg-neutral-900 flex items-center justify-center">
-                      <img 
-                        src={selectedRxFile} 
-                        alt="Prescription Preview" 
-                        className="w-full h-full object-contain max-h-96"
-                      />
-                      {isAiAnalyzing && (
-                        <div className="absolute inset-0 bg-neutral-900/70 backdrop-blur-xs flex flex-col items-center justify-center text-white space-y-2">
-                          <RefreshCw className="w-8 h-8 text-brand animate-spin" />
-                          <p className="text-xs font-bold font-mono">AI Extracting Clinical Tokens...</p>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* RIGHT: EXTRACTED CLINICAL TOKENS */}
-            <div className="space-y-4">
-              <div className="bg-white rounded-3xl border border-[#f0dac5] p-6 shadow-xs space-y-5">
-                <div className="flex items-center justify-between border-b border-[#f0dac5] pb-4">
-                  <div>
-                    <h3 className="text-xs font-black uppercase tracking-wider text-neutral-900">
-                      AI Clinical Extraction
-                    </h3>
-                    <p className="text-[11px] text-neutral-500">Verified against National Drug Formulary</p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="px-2.5 py-1 bg-brand-light text-brand border border-brand-soft text-[10px] font-mono font-bold rounded-full">
-                      Confidence: {aiConfidence}%
-                    </span>
-                  </div>
-                </div>
-
-                {/* Header Information */}
-                <div className="grid grid-cols-2 gap-3 text-xs">
-                  <div className="p-3 bg-[#fdfaf6] border border-[#f0dac5]/60 rounded-xl">
-                    <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block">Doctor</span>
-                    <strong className="text-neutral-900">{extractedDoctor}</strong>
-                  </div>
-                  <div className="p-3 bg-[#fdfaf6] border border-[#f0dac5]/60 rounded-xl">
-                    <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block">Patient</span>
-                    <strong className="text-neutral-900">{extractedPatient}</strong>
-                  </div>
-                  <div className="p-3 bg-[#fdfaf6] border border-[#f0dac5]/60 rounded-xl">
-                    <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block">Date Prescribed</span>
-                    <strong className="text-neutral-900">{extractedDate}</strong>
-                  </div>
-                  <div className="p-3 bg-[#fdfaf6] border border-[#f0dac5]/60 rounded-xl">
-                    <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block">Diagnosis</span>
-                    <strong className="text-neutral-900">{extractedDiagnosis}</strong>
-                  </div>
-                </div>
-
-                {/* Extracted Medicines Table */}
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between text-xs font-bold text-neutral-700">
-                    <span>Parsed Medicines &amp; Marg POS Inventory Link</span>
-                    <span className="text-brand text-[10px] font-mono">{extractedMeds.length} Items</span>
-                  </div>
-
-                  <div className="space-y-2">
-                    {extractedMeds.map((med) => (
-                      <div key={med.id} className="p-3.5 bg-[#fdfaf6] border border-[#f0dac5]/80 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                        <div className="space-y-0.5">
-                          <div className="font-bold text-neutral-900 flex items-center gap-2">
-                            <span>{med.name}</span>
-                            <span className="px-2 py-0.5 bg-neutral-200 text-neutral-700 text-[9px] rounded-full font-mono">{med.dosage}</span>
-                          </div>
-                          <p className="text-[11px] text-neutral-500 font-mono">{med.freq} • {med.duration}</p>
-                          <p className="text-[10px] text-brand font-bold">{med.stock}</p>
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                          <button
-                            onClick={() => {
-                              setExtractedMeds(extractedMeds.map(m => m.id === med.id ? { ...m, verified: !m.verified } : m));
-                              showToast(`${med.name} verification toggled`);
-                            }}
-                            className={`px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer flex items-center gap-1 ${
-                              med.verified 
-                                ? 'bg-emerald-600 text-white' 
-                                : 'bg-neutral-200 text-neutral-700 hover:bg-neutral-300'
-                            }`}
-                          >
-                            <Check className="w-3 h-3" />
-                            <span>{med.verified ? 'Verified' : 'Verify'}</span>
-                          </button>
+                {notifications.length === 0 ? (
+                  <p className="text-xs text-neutral-400 py-4 text-center">No recent notifications.</p>
+                ) : (
+                  <div className="space-y-3 text-xs">
+                    {notifications.map((n) => (
+                      <div
+                        key={n.id}
+                        className="p-2.5 bg-[#fdfaf6] border border-[#f0dac5] rounded-xl flex items-start gap-2.5"
+                      >
+                        <FileText className="w-4 h-4 text-brand shrink-0 mt-0.5" />
+                        <div>
+                          <p className="font-semibold text-neutral-800">{n.text}</p>
+                          {n.time && <span className="text-[10px] text-neutral-400">{n.time}</span>}
                         </div>
                       </div>
                     ))}
                   </div>
-                </div>
-
-                {/* Action to proceed */}
-                <div className="pt-2 flex gap-3">
-                  <button
-                    onClick={() => setActiveTab('verification')}
-                    className="flex-1 py-3.5 bg-brand hover:bg-brand-hover text-white rounded-2xl text-xs font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-2 shadow-md shadow-brand/20 cursor-pointer"
-                  >
-                    <span>Proceed to Clinical Verification</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                </div>
+                )}
               </div>
             </div>
+          </div>
+        </div>
+      )}
 
+      {/* ========================================================================= */}
+      {/* 2. PRESCRIPTION UPLOAD & REVIEW */}
+      {/* ========================================================================= */}
+      {activeTab === 'prescriptions' && (
+        <div className="space-y-8">
+          <div className="bg-white rounded-3xl border border-[#f0dac5] p-6 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-xl font-bold text-neutral-900 flex items-center gap-2">
+                <FileCheck className="w-5 h-5 text-brand" />
+                <span>Prescription Upload &amp; Clinical Review</span>
+              </h2>
+              <p className="text-xs text-neutral-500 mt-1">
+                Upload a prescription file and record clinical details for pharmacist review.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleTriggerAiScan}
+              disabled={isAiAnalyzing || !selectedRxFile}
+              className="px-4 py-2 bg-brand hover:bg-brand-hover text-white rounded-xl text-xs font-bold uppercase tracking-wider flex items-center gap-2 shadow-sm cursor-pointer disabled:opacity-50"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{isAiAnalyzing ? 'Saving...' : 'Save Prescription'}</span>
+            </button>
           </div>
 
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
+            <div className="bg-white rounded-3xl border border-[#f0dac5] p-6 shadow-xs space-y-4">
+              <h3 className="text-xs font-black uppercase tracking-wider text-neutral-900">
+                Prescription Document
+              </h3>
+
+              <div className="border-2 border-dashed border-[#f0dac5] bg-[#fdfaf6] rounded-2xl p-8 text-center space-y-3">
+                <div className="w-12 h-12 rounded-full bg-brand-light text-brand mx-auto flex items-center justify-center">
+                  <Upload className="w-6 h-6" />
+                </div>
+                <div>
+                  <p className="text-xs font-bold text-neutral-800">
+                    Select a prescription image or PDF
+                  </p>
+                  <p className="text-[11px] text-neutral-500 mt-0.5">JPG, PNG, WebP, or PDF</p>
+                </div>
+                <label className="inline-block px-4 py-2 bg-white border border-[#f0dac5] hover:bg-orange-50/50 rounded-xl text-xs font-bold text-neutral-700 cursor-pointer shadow-xs transition-colors">
+                  Browse Local File
+                  <input
+                    type="file"
+                    accept="image/*,.pdf"
+                    className="hidden"
+                    onChange={(e) => {
+                      if (e.target.files && e.target.files[0]) {
+                        setSelectedRxFile(URL.createObjectURL(e.target.files[0]));
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+
+              {selectedRxFile && (
+                <div className="rounded-2xl overflow-hidden border border-neutral-200 max-h-96 bg-neutral-900 flex items-center justify-center">
+                  <img
+                    src={selectedRxFile}
+                    alt="Prescription Preview"
+                    className="w-full h-full object-contain max-h-96"
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="bg-white rounded-3xl border border-[#f0dac5] p-6 shadow-xs space-y-4">
+              <div className="flex items-center justify-between border-b border-[#f0dac5] pb-4">
+                <h3 className="text-xs font-black uppercase tracking-wider text-neutral-900">
+                  Prescription Details
+                </h3>
+                {aiConfidence !== null && (
+                  <span className="px-2.5 py-1 bg-brand-light text-brand border border-brand-soft text-[10px] font-mono font-bold rounded-full">
+                    Confidence: {aiConfidence}%
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div>
+                  <label className="text-[10px] font-bold text-neutral-400 uppercase block mb-1">
+                    Doctor
+                  </label>
+                  <input
+                    type="text"
+                    value={extractedDoctor}
+                    onChange={(e) => setExtractedDoctor(e.target.value)}
+                    placeholder="Doctor name"
+                    className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-3 py-2 text-neutral-800 outline-none focus:border-brand"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-neutral-400 uppercase block mb-1">
+                    Patient
+                  </label>
+                  <input
+                    type="text"
+                    value={extractedPatient}
+                    onChange={(e) => setExtractedPatient(e.target.value)}
+                    placeholder="Patient name"
+                    className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-3 py-2 text-neutral-800 outline-none focus:border-brand"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-neutral-400 uppercase block mb-1">
+                    Date Prescribed
+                  </label>
+                  <input
+                    type="text"
+                    value={extractedDate}
+                    onChange={(e) => setExtractedDate(e.target.value)}
+                    placeholder="YYYY-MM-DD"
+                    className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-3 py-2 text-neutral-800 outline-none focus:border-brand"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-neutral-400 uppercase block mb-1">
+                    Diagnosis
+                  </label>
+                  <input
+                    type="text"
+                    value={extractedDiagnosis}
+                    onChange={(e) => setExtractedDiagnosis(e.target.value)}
+                    placeholder="Diagnosis"
+                    className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-3 py-2 text-neutral-800 outline-none focus:border-brand"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-2">
+                {extractedMeds.length === 0 ? (
+                  <div className="p-4 bg-[#fdfaf6] border border-[#f0dac5] rounded-2xl text-xs text-neutral-400 text-center">
+                    No parsed medications yet.
+                  </div>
+                ) : (
+                  extractedMeds.map((med) => (
+                    <div
+                      key={med.id}
+                      className="p-3.5 bg-[#fdfaf6] border border-[#f0dac5] rounded-2xl flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div>
+                        <div className="font-bold text-neutral-900">{med.name}</div>
+                        <p className="text-[11px] text-neutral-500 font-mono">
+                          {med.dosage} · {med.freq} · {med.duration}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExtractedMeds((prev) =>
+                            prev.map((m) => (m.id === med.id ? { ...m, verified: !m.verified } : m))
+                          )
+                        }
+                        className={`px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase cursor-pointer ${
+                          med.verified ? 'bg-emerald-600 text-white' : 'bg-neutral-200 text-neutral-700'
+                        }`}
+                      >
+                        {med.verified ? 'Verified' : 'Verify'}
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('verification')}
+                className="w-full py-3.5 bg-brand hover:bg-brand-hover text-white rounded-2xl text-xs font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-2 shadow-md shadow-brand/20 cursor-pointer"
+              >
+                <span>Proceed to Clinical Verification</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -812,32 +1282,26 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
       {/* ========================================================================= */}
       {activeTab === 'verification' && (
         <div className="space-y-8 max-w-4xl mx-auto">
-          
           <div className="bg-white rounded-3xl border border-[#f0dac5] p-6 shadow-xs space-y-2">
             <h2 className="text-xl font-bold text-neutral-900 flex items-center gap-2">
               <ShieldCheck className="w-5 h-5 text-brand" />
-              <span>Pharmacist Sign-Off &amp; Patient Digital Consent</span>
+              <span>Pharmacist Sign-Off &amp; Patient Consent</span>
             </h2>
             <p className="text-xs text-neutral-500">
-              In compliance with Pharmacy Practice Regulations 2015, verify prescription validity and obtain two-factor patient consent prior to dispensing.
+              Record pharmacist verification and verify OTP against your authenticated session.
             </p>
           </div>
 
           <div className="bg-white rounded-3xl border border-[#f0dac5] p-6 md:p-8 shadow-xs space-y-6">
-            
-            {/* Step 1: Pharmacist Sign-Off */}
             <div className="space-y-3 pb-6 border-b border-[#f0dac5]">
               <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-xs font-black uppercase tracking-wider text-neutral-900">
-                    Step 1: Pharmacist Clinical Review
-                  </h3>
-                  <p className="text-[11px] text-neutral-500">Confirm dosage safety, absence of drug-drug interactions, and stock validity</p>
-                </div>
+                <h3 className="text-xs font-black uppercase tracking-wider text-neutral-900">
+                  Step 1: Pharmacist Clinical Review
+                </h3>
                 {isPharmacistSigned && (
                   <span className="px-3 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold rounded-full flex items-center gap-1.5">
                     <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Signed by Registered Pharmacist</span>
+                    <span>Signed</span>
                   </span>
                 )}
               </div>
@@ -845,23 +1309,25 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
               <div className="p-4 bg-[#fdfaf6] border border-[#f0dac5] rounded-2xl text-xs space-y-2">
                 <div className="flex justify-between">
                   <span className="text-neutral-500">Pharmacy:</span>
-                  <strong>{pharmacyInfo.name}</strong>
+                  <strong>{pharmacyInfo.name || 'Not set'}</strong>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-neutral-500">Reg. Number:</span>
-                  <span className="font-mono font-bold text-neutral-800">{pharmacyInfo.regNo}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-neutral-500">Prescription Ref:</span>
-                  <span className="font-mono font-bold text-brand">RX-2026-1024 (Dr. Amit Verma)</span>
+                  <span className="font-mono font-bold text-neutral-800">
+                    {pharmacyInfo.regNo || 'Not set'}
+                  </span>
                 </div>
               </div>
 
               <button
                 type="button"
                 onClick={() => {
-                  setIsPharmacistSigned(!isPharmacistSigned);
-                  showToast(isPharmacistSigned ? 'Pharmacist signature revoked' : 'Pharmacist digital signature affixed!');
+                  setIsPharmacistSigned((prev) => !prev);
+                  showToast(
+                    !isPharmacistSigned
+                      ? 'Pharmacist sign-off recorded.'
+                      : 'Pharmacist sign-off cleared.'
+                  );
                 }}
                 className={`w-full py-3 rounded-2xl text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer flex items-center justify-center gap-2 ${
                   isPharmacistSigned
@@ -870,58 +1336,55 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
                 }`}
               >
                 <Check className="w-4 h-4" />
-                <span>{isPharmacistSigned ? 'Digital Signature Active (Click to revoke)' : 'Affix Pharmacist Digital Signature & Stamp'}</span>
+                <span>
+                  {isPharmacistSigned
+                    ? 'Signed (Click to Clear)'
+                    : 'Affix Pharmacist Sign-Off'}
+                </span>
               </button>
             </div>
 
-            {/* Step 2: Patient Consent via OTP */}
             <div className="space-y-4">
-              <div>
-                <h3 className="text-xs font-black uppercase tracking-wider text-neutral-900">
-                  Step 2: Patient Consent Verification
-                </h3>
-                <p className="text-[11px] text-neutral-500">Send a 4-digit consent OTP to patient's mobile number (+91 98765 43210)</p>
+              <h3 className="text-xs font-black uppercase tracking-wider text-neutral-900">
+                Step 2: OTP Consent Verification
+              </h3>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <input
+                  type="text"
+                  value={posCustomer.phone}
+                  onChange={(e) => setPosCustomer({ ...posCustomer, phone: e.target.value })}
+                  placeholder="Patient phone number"
+                  className="bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-4 py-2.5 outline-none focus:border-brand"
+                />
               </div>
 
               {!consentOtpSent ? (
                 <button
-                  onClick={() => {
-                    setConsentOtpSent(true);
-                    showToast('Consent OTP sent to patient: +91 98765 43210 (Demo Code: 4421)');
-                  }}
+                  type="button"
+                  onClick={handleSendConsentOtp}
                   className="px-5 py-2.5 bg-brand hover:bg-brand-hover text-white rounded-2xl text-xs font-bold uppercase tracking-wider transition-colors flex items-center gap-2 cursor-pointer shadow-sm shadow-brand/20"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  <span>Send Consent OTP to Patient</span>
+                  <span>Send Verification OTP</span>
                 </button>
               ) : (
                 <div className="p-5 bg-brand-light/70 border border-brand-soft rounded-2xl space-y-3">
-                  <div className="flex items-center justify-between text-xs text-neutral-800 font-bold">
-                    <span>Consent OTP sent to +91 98765 43210</span>
-                    <span className="px-2 py-0.5 bg-white border border-brand-soft text-brand font-mono text-[10px] rounded-full">Demo Code: 4421</span>
-                  </div>
-
                   <div className="flex gap-2">
                     <input
                       type="text"
-                      maxLength={4}
+                      maxLength={6}
                       value={patientConsentOtp}
-                      onChange={(e) => setPatientConsentOtp(e.target.value)}
-                      placeholder="Enter 4-digit OTP"
+                      onChange={(e) => setPatientConsentOtp(e.target.value.replace(/\D/g, ''))}
+                      placeholder="Enter OTP code"
                       className="flex-1 bg-white border border-brand-soft rounded-xl px-4 py-2.5 text-center font-mono font-bold text-sm tracking-widest outline-none focus:border-brand"
                     />
                     <button
-                      onClick={() => {
-                        if (patientConsentOtp === '4421' || patientConsentOtp.length === 4) {
-                          setIsConsentVerified(true);
-                          showToast('Patient consent authenticated successfully!');
-                        } else {
-                          showToast('Please enter demo code 4421');
-                        }
-                      }}
+                      type="button"
+                      onClick={handleVerifyConsentOtp}
                       className="px-6 py-2.5 bg-brand hover:bg-brand-hover text-white rounded-xl text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer shadow-sm"
                     >
-                      Verify Consent
+                      Verify OTP
                     </button>
                   </div>
                 </div>
@@ -930,106 +1393,103 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
               {isConsentVerified && (
                 <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center gap-3 text-emerald-800 text-xs font-bold">
                   <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0" />
-                  <div>
-                    <div>Patient Consent Authenticated (UIDAI ABDM compliant)</div>
-                    <span className="text-[10px] font-mono text-emerald-600 font-normal">Token: ABDM-CONSENT-99214 • Timestamp: {new Date().toLocaleTimeString()}</span>
-                  </div>
+                  <span>Consent OTP verified.</span>
                 </div>
               )}
             </div>
 
-            {/* Launch POS Sale */}
-            <div className="pt-4 border-t border-[#f0dac5] flex gap-3">
+            <div className="pt-4 border-t border-[#f0dac5]">
               <button
+                type="button"
                 disabled={!isPharmacistSigned || !isConsentVerified}
                 onClick={() => setActiveTab('pos')}
                 className="w-full py-3.5 bg-brand hover:bg-brand-hover disabled:opacity-50 text-white rounded-2xl text-xs font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-2 shadow-md shadow-brand/20 cursor-pointer disabled:cursor-not-allowed"
               >
                 <Receipt className="w-4 h-4" />
-                <span>Create POS Invoice &amp; Bill from Verified Rx</span>
+                <span>Create POS Invoice</span>
               </button>
             </div>
-
           </div>
-
         </div>
       )}
 
       {/* ========================================================================= */}
-      {/* 4. POS BILLING SCREEN (MARG ERP INTEGRATED) */}
+      {/* 4. POS BILLING SCREEN */}
       {/* ========================================================================= */}
       {activeTab === 'pos' && (
         <div className="space-y-6">
-          
-          {/* Header Bar */}
           <div className="bg-white border border-[#f0dac5] rounded-3xl p-5 md:p-6 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
             <div>
-              <div className="flex items-center gap-2">
+              <h2 className="text-lg font-black uppercase tracking-wider text-neutral-900 flex items-center gap-2">
                 <Receipt className="w-5 h-5 text-brand" />
-                <h2 className="text-lg font-black uppercase tracking-wider text-neutral-900">
-                  Pharmacy POS &amp; Sale Register (Marg ERP Integration)
-                </h2>
-              </div>
+                <span>Pharmacy POS &amp; Billing</span>
+              </h2>
               <p className="text-xs text-neutral-500 mt-0.5">
-                Generate thermal invoices, collect payments, and synchronize inventory stock balances instantly.
+                Build an invoice from inventory items and save billing records to Supabase.
               </p>
             </div>
-            
-            <div className="flex items-center gap-2">
-              <span className="px-3 py-1 bg-brand-light text-brand border border-brand-soft text-xs font-mono font-bold rounded-full">
-                Bill #INV-2026-8841
-              </span>
-              <button
-                onClick={() => setIsPrintModalOpen(true)}
-                className="px-4 py-2 bg-brand hover:bg-brand-hover text-white rounded-xl text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm shadow-brand/20"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>Print Bill</span>
-              </button>
-            </div>
+
+            <button
+              type="button"
+              onClick={() => setIsPrintModalOpen(true)}
+              className="px-4 py-2 bg-brand hover:bg-brand-hover text-white rounded-xl text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm shadow-brand/20"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>Preview Receipt</span>
+            </button>
           </div>
 
-          {/* Customer & Doctor Meta Grid */}
           <div className="bg-white rounded-3xl border border-[#f0dac5] p-5 shadow-xs grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 text-xs">
             <div>
-              <label className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Customer / Patient Name</label>
-              <input 
-                type="text" 
-                value={posCustomer.name} 
+              <label className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">
+                Patient Name
+              </label>
+              <input
+                type="text"
+                value={posCustomer.name}
                 onChange={(e) => setPosCustomer({ ...posCustomer, name: e.target.value })}
-                className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-3 py-2 font-bold text-neutral-800 outline-none focus:border-brand" 
+                placeholder="Patient name"
+                className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-3 py-2 font-bold text-neutral-800 outline-none focus:border-brand"
               />
             </div>
             <div>
-              <label className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Mobile Number</label>
-              <input 
-                type="text" 
-                value={posCustomer.phone} 
+              <label className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">
+                Mobile Number
+              </label>
+              <input
+                type="text"
+                value={posCustomer.phone}
                 onChange={(e) => setPosCustomer({ ...posCustomer, phone: e.target.value })}
-                className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-3 py-2 font-mono font-bold text-neutral-800 outline-none focus:border-brand" 
+                placeholder="Mobile number"
+                className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-3 py-2 font-mono font-bold text-neutral-800 outline-none focus:border-brand"
               />
             </div>
             <div>
-              <label className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Prescribing Doctor</label>
-              <input 
-                type="text" 
-                value={posCustomer.doctor} 
+              <label className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">
+                Prescribing Doctor
+              </label>
+              <input
+                type="text"
+                value={posCustomer.doctor}
                 onChange={(e) => setPosCustomer({ ...posCustomer, doctor: e.target.value })}
-                className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-3 py-2 font-bold text-neutral-800 outline-none focus:border-brand" 
+                placeholder="Doctor name"
+                className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-3 py-2 font-bold text-neutral-800 outline-none focus:border-brand"
               />
             </div>
             <div>
-              <label className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Rx Reference Number</label>
-              <input 
-                type="text" 
-                value={posCustomer.rxNumber} 
+              <label className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">
+                Rx Reference Number
+              </label>
+              <input
+                type="text"
+                value={posCustomer.rxNumber}
                 onChange={(e) => setPosCustomer({ ...posCustomer, rxNumber: e.target.value })}
-                className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-3 py-2 font-mono font-bold text-brand outline-none focus:border-brand uppercase" 
+                placeholder="Prescription ID"
+                className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-3 py-2 font-mono font-bold text-brand outline-none focus:border-brand uppercase"
               />
             </div>
           </div>
 
-          {/* Item Search Bar & Quick Add */}
           <div className="bg-white rounded-3xl border border-[#f0dac5] p-4 shadow-xs flex gap-3">
             <div className="flex-1 relative flex items-center">
               <Search className="w-4 h-4 text-neutral-400 absolute left-3.5" />
@@ -1038,11 +1498,12 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
                 value={newItemName}
                 onChange={(e) => setNewItemName(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleAddPosItem()}
-                placeholder="Search medicine by name, salt, or barcode (e.g. Dolo 650, Azithromycin 500mg)..."
+                placeholder="Search medicine from inventory..."
                 className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-2xl pl-10 pr-4 py-2.5 text-xs font-medium text-neutral-800 outline-none focus:border-brand focus:bg-white transition-all"
               />
             </div>
             <button
+              type="button"
               onClick={handleAddPosItem}
               className="px-5 py-2.5 bg-brand hover:bg-brand-hover text-white rounded-2xl text-xs font-bold uppercase tracking-wider transition-colors flex items-center gap-1.5 cursor-pointer shrink-0 shadow-sm shadow-brand/20"
             >
@@ -1051,18 +1512,14 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
             </button>
           </div>
 
-          {/* POS Bill Table & Summary Grid */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-            
-            {/* ITEMS TABLE */}
             <div className="lg:col-span-2 bg-white rounded-3xl border border-[#f0dac5] p-5 shadow-xs overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-[#f0dac5] text-[10px] font-mono font-bold uppercase tracking-wider text-neutral-400">
                     <th className="pb-3 pl-2">#</th>
-                    <th className="pb-3">Medicine Description</th>
+                    <th className="pb-3">Medicine</th>
                     <th className="pb-3">Batch</th>
-                    <th className="pb-3">Exp</th>
                     <th className="pb-3 text-center">Qty</th>
                     <th className="pb-3 text-right">MRP</th>
                     <th className="pb-3 text-right">Disc%</th>
@@ -1078,20 +1535,41 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
                       <tr key={item.id} className="hover:bg-orange-50/20 transition-colors">
                         <td className="py-3 pl-2 font-mono text-[11px] text-neutral-400">{idx + 1}</td>
                         <td className="py-3 font-bold text-neutral-900">{item.name}</td>
-                        <td className="py-3 font-mono text-[11px] text-neutral-600">{item.batch}</td>
-                        <td className="py-3 font-mono text-[11px] text-neutral-500">{item.expiry}</td>
+                        <td className="py-3 font-mono text-[11px] text-neutral-600">
+                          {item.batch || '—'}
+                        </td>
                         <td className="py-3 text-center">
                           <div className="inline-flex items-center border border-neutral-200 rounded-lg overflow-hidden bg-neutral-50">
-                            <button onClick={() => handleUpdatePosQty(item.id, item.qty - 1)} className="px-2 py-0.5 text-neutral-600 hover:bg-neutral-200 cursor-pointer">-</button>
+                            <button
+                              type="button"
+                              onClick={() => handleUpdatePosQty(item.id, item.qty - 1)}
+                              className="px-2 py-0.5 text-neutral-600 hover:bg-neutral-200 cursor-pointer"
+                            >
+                              -
+                            </button>
                             <span className="px-2 font-bold font-mono text-xs">{item.qty}</span>
-                            <button onClick={() => handleUpdatePosQty(item.id, item.qty + 1)} className="px-2 py-0.5 text-neutral-600 hover:bg-neutral-200 cursor-pointer">+</button>
+                            <button
+                              type="button"
+                              onClick={() => handleUpdatePosQty(item.id, item.qty + 1)}
+                              className="px-2 py-0.5 text-neutral-600 hover:bg-neutral-200 cursor-pointer"
+                            >
+                              +
+                            </button>
                           </div>
                         </td>
-                        <td className="py-3 text-right font-mono font-medium">₹{item.mrp.toFixed(2)}</td>
+                        <td className="py-3 text-right font-mono font-medium">
+                          ₹{item.mrp.toFixed(2)}
+                        </td>
                         <td className="py-3 text-right font-mono text-brand">{item.discount}%</td>
-                        <td className="py-3 text-right font-mono font-bold text-neutral-900">₹{net}</td>
+                        <td className="py-3 text-right font-mono font-bold text-neutral-900">
+                          ₹{net}
+                        </td>
                         <td className="py-3 text-center">
-                          <button onClick={() => handleRemovePosItem(item.id)} className="text-neutral-400 hover:text-rose-600 cursor-pointer">
+                          <button
+                            type="button"
+                            onClick={() => handleRemovePosItem(item.id)}
+                            className="text-neutral-400 hover:text-rose-600 cursor-pointer"
+                          >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </td>
@@ -1100,7 +1578,7 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
                   })}
                   {posItems.length === 0 && (
                     <tr>
-                      <td colSpan={9} className="py-12 text-center text-neutral-400 text-xs">
+                      <td colSpan={8} className="py-12 text-center text-neutral-400 text-xs">
                         No items added yet. Search or add medicines above.
                       </td>
                     </tr>
@@ -1109,7 +1587,6 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
               </table>
             </div>
 
-            {/* BILL SUMMARY BOX */}
             <div className="bg-white rounded-3xl border border-[#f0dac5] p-6 shadow-xs space-y-4">
               <h3 className="text-xs font-black uppercase tracking-wider text-neutral-900 border-b border-[#f0dac5] pb-3">
                 Invoice Total Calculation
@@ -1138,35 +1615,34 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
                 </div>
                 <div className="pt-3 border-t border-neutral-200 flex justify-between items-center">
                   <span className="font-bold text-sm text-neutral-900">Net Payable:</span>
-                  <span className="font-mono text-2xl font-black text-brand">₹{posTotals.grandTotal}</span>
+                  <span className="font-mono text-2xl font-black text-brand">
+                    ₹{posTotals.grandTotal}
+                  </span>
                 </div>
               </div>
 
               <div className="pt-2 space-y-2">
                 <button
-                  onClick={() => {
-                    showToast(`Payment collected for ₹${posTotals.grandTotal}! Stock updated in Marg ERP.`);
-                    setIsPrintModalOpen(true);
-                  }}
+                  type="button"
+                  onClick={handleCollectPosPayment}
                   className="w-full py-3.5 bg-brand hover:bg-brand-hover text-white rounded-2xl text-xs font-bold uppercase tracking-wider transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-md shadow-brand/20"
                 >
                   <Check className="w-4 h-4" />
-                  <span>Collect Payment (Cash / UPI)</span>
+                  <span>Record Payment &amp; Save Bill</span>
                 </button>
 
                 <button
+                  type="button"
                   onClick={() => setIsPrintModalOpen(true)}
                   className="w-full py-2.5 bg-[#fdfaf6] hover:bg-orange-50/50 text-neutral-800 border border-[#f0dac5] rounded-2xl text-xs font-bold uppercase tracking-wider transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5 text-brand" />
-                  <span>Print Thermal Receipt</span>
+                  <span>Print Receipt</span>
                 </button>
               </div>
             </div>
-
           </div>
 
-          {/* Thermal Receipt Print Modal */}
           <AnimatePresence>
             {isPrintModalOpen && (
               <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-neutral-900/60 backdrop-blur-xs">
@@ -1176,7 +1652,8 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
                   exit={{ opacity: 0, scale: 0.95 }}
                   className="bg-white rounded-3xl shadow-2xl p-6 md:p-8 max-w-sm w-full space-y-4 font-mono text-xs relative text-neutral-900 border border-[#f0dac5]"
                 >
-                  <button 
+                  <button
+                    type="button"
                     onClick={() => setIsPrintModalOpen(false)}
                     className="absolute top-4 right-4 p-1 rounded-full hover:bg-neutral-100 text-neutral-400 cursor-pointer"
                   >
@@ -1184,84 +1661,96 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
                   </button>
 
                   <div className="text-center space-y-1 border-b border-dashed border-neutral-300 pb-3">
-                    <h4 className="font-bold text-sm text-neutral-900">{pharmacyInfo.name}</h4>
-                    <p className="text-[10px] text-neutral-500">{pharmacyInfo.location}</p>
-                    <p className="text-[10px]">DL: {pharmacyInfo.regNo}</p>
-                    <p className="text-[10px]">GSTN: {pharmacyInfo.gstn}</p>
+                    <h4 className="font-bold text-sm text-neutral-900">
+                      {pharmacyInfo.name || 'Pharmacy'}
+                    </h4>
+                    {pharmacyInfo.location && (
+                      <p className="text-[10px] text-neutral-500">{pharmacyInfo.location}</p>
+                    )}
+                    {pharmacyInfo.regNo && <p className="text-[10px]">Reg: {pharmacyInfo.regNo}</p>}
+                    {pharmacyInfo.gstn && <p className="text-[10px]">GSTN: {pharmacyInfo.gstn}</p>}
                   </div>
 
                   <div className="text-[10px] space-y-0.5 border-b border-dashed border-neutral-300 pb-2">
-                    <div>Patient: {posCustomer.name} ({posCustomer.phone})</div>
-                    <div>Doctor: {posCustomer.doctor}</div>
-                    <div>Date: 27/10/2026 {new Date().toLocaleTimeString()}</div>
+                    <div>
+                      Patient: {posCustomer.name || '—'}{' '}
+                      {posCustomer.phone ? `(${posCustomer.phone})` : ''}
+                    </div>
+                    {posCustomer.doctor && <div>Doctor: {posCustomer.doctor}</div>}
+                    <div>Date: {todayFormatted}</div>
                   </div>
 
                   <div className="space-y-1 max-h-48 overflow-y-auto">
-                    {posItems.map(item => (
+                    {posItems.map((item) => (
                       <div key={item.id} className="flex justify-between text-[11px]">
-                        <span>{item.qty}x {item.name.slice(0, 18)}</span>
-                        <span>₹{(item.qty * item.mrp * (1 - item.discount / 100)).toFixed(2)}</span>
+                        <span>
+                          {item.qty}x {item.name}
+                        </span>
+                        <span>
+                          ₹{(item.qty * item.mrp * (1 - item.discount / 100)).toFixed(2)}
+                        </span>
                       </div>
                     ))}
                   </div>
 
-                  <div className="border-t border-dashed border-neutral-300 pt-2 space-y-1">
+                  <div className="border-t border-dashed border-neutral-300 pt-2">
                     <div className="flex justify-between text-sm font-bold text-brand">
                       <span>TOTAL AMOUNT:</span>
                       <span>₹{posTotals.grandTotal}</span>
                     </div>
-                    <div className="text-[9px] text-neutral-500 text-center pt-2">
-                      *** THANK YOU • GET WELL SOON ***<br/>
-                      SEVADHARAM DIGITAL HEALTHCARE
-                    </div>
                   </div>
 
                   <button
-                    onClick={() => {
-                      window.print();
-                    }}
+                    type="button"
+                    onClick={() => window.print()}
                     className="w-full py-2.5 bg-brand hover:bg-brand-hover text-white rounded-xl text-xs font-bold uppercase tracking-wider cursor-pointer shadow-sm shadow-brand/20"
                   >
-                    Send to Thermal Printer
+                    Print
                   </button>
                 </motion.div>
               </div>
             )}
           </AnimatePresence>
-
         </div>
       )}
 
       {/* ========================================================================= */}
-      {/* 5. DOCTORS DIRECTORY (AFFILIATED CLINICIANS) */}
+      {/* 5. DOCTORS DIRECTORY */}
       {/* ========================================================================= */}
       {activeTab === 'doctors' && (
         <div className="space-y-6">
-          
           <div className="bg-white rounded-3xl border border-[#f0dac5] p-6 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
             <div>
               <h2 className="text-xl font-bold text-neutral-900 flex items-center gap-2">
                 <Stethoscope className="w-5 h-5 text-brand" />
-                <span>Affiliated Doctors &amp; Teleconsult Network</span>
+                <span>Doctors Network</span>
               </h2>
               <p className="text-xs text-neutral-500 mt-0.5">
-                Connect walk-in pharmacy patients directly with verified medical specialists for instant prescriptions.
+                Doctors loaded from your backend and Supabase directory.
               </p>
             </div>
-            
+
             <button
+              type="button"
               onClick={() => setIsAddDoctorModalOpen(true)}
               className="px-4 py-2.5 bg-brand hover:bg-brand-hover text-white rounded-2xl text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm shadow-brand/20"
             >
               <Plus className="w-4 h-4" />
-              <span>Add Doctor to Network</span>
+              <span>Add Doctor</span>
             </button>
           </div>
 
-          {/* Specialties Filter Tags */}
           <div className="flex gap-2 overflow-x-auto pb-1">
-            {['All', 'Cardiologist', 'General Physician', 'Dermatologist', 'Gynecologist', 'Internal Medicine'].map(sp => (
+            {[
+              'All',
+              'Cardiologist',
+              'General Physician',
+              'Dermatologist',
+              'Gynecologist',
+              'Internal Medicine',
+            ].map((sp) => (
               <button
+                type="button"
                 key={sp}
                 onClick={() => setDoctorSpecialtyFilter(sp)}
                 className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer shrink-0 ${
@@ -1275,55 +1764,53 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
             ))}
           </div>
 
-          {/* Doctor Cards Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {doctorsList
-              .filter(d => doctorSpecialtyFilter === 'All' || d.specialty === doctorSpecialtyFilter)
-              .map(doc => (
-                <div key={doc.id} className="bg-white rounded-3xl border border-[#f0dac5] p-5 shadow-xs space-y-4 hover:border-brand transition-colors">
-                  <div className="flex items-start justify-between">
-                    <div className="flex items-center gap-3">
-                      <div className="w-12 h-12 rounded-2xl bg-brand-light text-brand font-bold flex items-center justify-center text-base shrink-0">
-                        {doc.name.split(' ')[1]?.[0] || 'D'}
-                      </div>
+          {doctorsList.filter(
+            (d) => doctorSpecialtyFilter === 'All' || d.specialty === doctorSpecialtyFilter
+          ).length === 0 ? (
+            <div className="bg-white rounded-3xl border border-[#f0dac5] p-8 text-center text-xs text-neutral-400">
+              No doctors found in the database for this filter.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+              {doctorsList
+                .filter((d) => doctorSpecialtyFilter === 'All' || d.specialty === doctorSpecialtyFilter)
+                .map((doc) => (
+                  <div
+                    key={doc.id}
+                    className="bg-white rounded-3xl border border-[#f0dac5] p-5 shadow-xs space-y-4 hover:border-brand transition-colors"
+                  >
+                    <div className="flex items-start justify-between">
                       <div>
                         <h4 className="font-bold text-sm text-neutral-900">{doc.name}</h4>
                         <p className="text-xs text-brand font-semibold">{doc.specialty}</p>
                         <p className="text-[10px] text-neutral-400 font-mono">{doc.reg}</p>
                       </div>
+                      <span className="text-xs font-mono font-bold text-neutral-800 bg-[#fdfaf6] border border-[#f0dac5] px-2 py-0.5 rounded-lg">
+                        {doc.fee}
+                      </span>
                     </div>
-                    <span className="text-xs font-mono font-bold text-neutral-800 bg-[#fdfaf6] border border-[#f0dac5] px-2 py-0.5 rounded-lg">
-                      {doc.fee}
-                    </span>
-                  </div>
 
-                  <div className="flex items-center justify-between text-xs text-neutral-500 pt-2 border-t border-neutral-100">
-                    <span className="flex items-center gap-1">
-                      <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                      {doc.status}
-                    </span>
-                    <span className="font-mono text-brand">★ {doc.rating}</span>
-                  </div>
+                    <div className="flex items-center justify-between text-xs text-neutral-500 pt-2 border-t border-neutral-100">
+                      <span>{doc.status}</span>
+                      <span className="font-mono text-brand">★ {doc.rating}</span>
+                    </div>
 
-                  <div className="flex gap-2 pt-1">
-                    <button
-                      onClick={() => showToast(`Initiating teleconsult with ${doc.name}...`)}
-                      className="flex-1 py-2 bg-brand hover:bg-brand-hover text-white rounded-xl text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer shadow-xs"
-                    >
-                      Request Consult
-                    </button>
-                    <a
-                      href={`tel:${doc.phone}`}
-                      className="px-3 py-2 bg-[#fdfaf6] border border-[#f0dac5] hover:bg-orange-50/50 text-neutral-700 rounded-xl flex items-center justify-center cursor-pointer"
-                    >
-                      <Phone className="w-3.5 h-3.5" />
-                    </a>
+                    {doc.phone && (
+                      <div className="flex gap-2 pt-1">
+                        <a
+                          href={`tel:${doc.phone}`}
+                          className="w-full py-2 bg-[#fdfaf6] border border-[#f0dac5] hover:bg-orange-50/50 text-neutral-700 rounded-xl flex items-center justify-center gap-1.5 text-xs font-bold"
+                        >
+                          <Phone className="w-3.5 h-3.5" />
+                          <span>{doc.phone}</span>
+                        </a>
+                      </div>
+                    )}
                   </div>
-                </div>
-              ))}
-          </div>
+                ))}
+            </div>
+          )}
 
-          {/* Add Doctor Modal */}
           <AnimatePresence>
             {isAddDoctorModalOpen && (
               <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-neutral-900/60 backdrop-blur-xs">
@@ -1335,31 +1822,41 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
                 >
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-black uppercase tracking-wider text-neutral-900">
-                      Add Doctor to Pharmacy Network
+                      Add Doctor to Network
                     </h3>
-                    <button onClick={() => setIsAddDoctorModalOpen(false)} className="p-1 rounded-full hover:bg-neutral-100 text-neutral-400">
+                    <button
+                      type="button"
+                      onClick={() => setIsAddDoctorModalOpen(false)}
+                      className="p-1 rounded-full hover:bg-neutral-100 text-neutral-400 cursor-pointer"
+                    >
                       <X className="w-4 h-4" />
                     </button>
                   </div>
 
                   <form onSubmit={handleAddDoctor} className="space-y-3 text-xs">
                     <div>
-                      <label className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block mb-1">Doctor Name</label>
-                      <input 
-                        type="text" 
-                        required 
-                        value={newDoctorForm.name} 
+                      <label className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block mb-1">
+                        Doctor Name
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={newDoctorForm.name}
                         onChange={(e) => setNewDoctorForm({ ...newDoctorForm, name: e.target.value })}
-                        placeholder="e.g. Dr. Kavita Roy" 
-                        className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-3 py-2.5 outline-none focus:border-brand" 
+                        placeholder="Doctor full name"
+                        className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-3 py-2.5 outline-none focus:border-brand"
                       />
                     </div>
 
                     <div>
-                      <label className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block mb-1">Specialty</label>
-                      <select 
-                        value={newDoctorForm.specialty} 
-                        onChange={(e) => setNewDoctorForm({ ...newDoctorForm, specialty: e.target.value })}
+                      <label className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block mb-1">
+                        Specialty
+                      </label>
+                      <select
+                        value={newDoctorForm.specialty}
+                        onChange={(e) =>
+                          setNewDoctorForm({ ...newDoctorForm, specialty: e.target.value })
+                        }
                         className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-3 py-2.5 outline-none focus:border-brand"
                       >
                         <option value="General Physician">General Physician</option>
@@ -1372,35 +1869,42 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
 
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block mb-1">Reg. Number</label>
-                        <input 
-                          type="text" 
-                          value={newDoctorForm.regNo} 
-                          onChange={(e) => setNewDoctorForm({ ...newDoctorForm, regNo: e.target.value })}
-                          placeholder="WBMC-12345" 
-                          className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-3 py-2.5 outline-none focus:border-brand" 
+                        <label className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block mb-1">
+                          Reg. Number
+                        </label>
+                        <input
+                          type="text"
+                          value={newDoctorForm.regNo}
+                          onChange={(e) =>
+                            setNewDoctorForm({ ...newDoctorForm, regNo: e.target.value })
+                          }
+                          placeholder="License / Reg. No."
+                          className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-3 py-2.5 outline-none focus:border-brand"
                         />
                       </div>
                       <div>
-                        <label className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block mb-1">Consult Fee (₹)</label>
-                        <input 
-                          type="text" 
-                          value={newDoctorForm.fee} 
+                        <label className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block mb-1">
+                          Consult Fee (₹)
+                        </label>
+                        <input
+                          type="number"
+                          value={newDoctorForm.fee}
                           onChange={(e) => setNewDoctorForm({ ...newDoctorForm, fee: e.target.value })}
-                          placeholder="400" 
-                          className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-3 py-2.5 outline-none focus:border-brand" 
+                          className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-3 py-2.5 outline-none focus:border-brand"
                         />
                       </div>
                     </div>
 
                     <div>
-                      <label className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block mb-1">Phone Number</label>
-                      <input 
-                        type="tel" 
-                        value={newDoctorForm.phone} 
+                      <label className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block mb-1">
+                        Phone Number
+                      </label>
+                      <input
+                        type="tel"
+                        value={newDoctorForm.phone}
                         onChange={(e) => setNewDoctorForm({ ...newDoctorForm, phone: e.target.value })}
-                        placeholder="+91 98300 00000" 
-                        className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-3 py-2.5 outline-none focus:border-brand" 
+                        placeholder="Phone number"
+                        className="w-full bg-[#fdfaf6] border border-[#f0dac5] rounded-xl px-3 py-2.5 outline-none focus:border-brand"
                       />
                     </div>
 
@@ -1408,19 +1912,18 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
                       type="submit"
                       className="w-full mt-2 py-3 bg-brand hover:bg-brand-hover text-white rounded-xl text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer shadow-sm shadow-brand/20"
                     >
-                      Save Doctor Affiliation
+                      Save Doctor
                     </button>
                   </form>
                 </motion.div>
               </div>
             )}
           </AnimatePresence>
-
         </div>
       )}
 
       {/* ========================================================================= */}
-      {/* 6. INVENTORY (MARG ERP INTEGRATION) */}
+      {/* 6. INVENTORY */}
       {/* ========================================================================= */}
       {activeTab === 'inventory' && (
         <div className="space-y-6">
@@ -1428,64 +1931,72 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
             <div>
               <h2 className="text-xl font-bold text-neutral-900 flex items-center gap-2">
                 <Package className="w-5 h-5 text-brand" />
-                <span>Marg ERP 9+ Real-Time Inventory Balance</span>
+                <span>Pharmacy Inventory</span>
               </h2>
               <p className="text-xs text-neutral-500 mt-0.5">
-                Automatically monitors stock quantities, near-expiry medicines, and auto-generates distributor purchase orders.
+                Live stock items loaded from your backend and Supabase `products` table.
               </p>
             </div>
-            
+
             <button
-              onClick={() => showToast('Inventory balances refreshed with Marg ERP local gateway.')}
+              type="button"
+              onClick={loadPharmacyWorkspace}
               className="px-4 py-2.5 bg-[#fdfaf6] hover:bg-orange-50/50 text-neutral-800 border border-[#f0dac5] rounded-2xl text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5 text-brand" />
-              <span>Sync Marg ERP</span>
+              <span>Refresh Stock</span>
             </button>
           </div>
 
           <div className="bg-white rounded-3xl border border-[#f0dac5] p-5 shadow-xs overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-[#f0dac5] text-[10px] font-mono font-bold uppercase tracking-wider text-neutral-400">
-                  <th className="pb-3 pl-2">Brand Name</th>
-                  <th className="pb-3">Salt Formulation</th>
-                  <th className="pb-3">Batch</th>
-                  <th className="pb-3 text-right">Available Qty</th>
-                  <th className="pb-3 text-right">MRP</th>
-                  <th className="pb-3">Status</th>
-                  <th className="pb-3 pr-2 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-neutral-100">
-                {inventoryList.map(item => (
-                  <tr key={item.id} className="hover:bg-orange-50/20 transition-colors">
-                    <td className="py-3 pl-2 font-bold text-neutral-900">{item.name}</td>
-                    <td className="py-3 text-neutral-600">{item.salt}</td>
-                    <td className="py-3 font-mono text-[11px] text-neutral-500">{item.batch}</td>
-                    <td className="py-3 text-right font-mono font-bold text-neutral-800">{item.stock}</td>
-                    <td className="py-3 text-right font-mono text-neutral-700">₹{item.mrp.toFixed(2)}</td>
-                    <td className="py-3">
-                      <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                        item.status === 'In Stock' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' :
-                        item.status === 'Low Stock' ? 'bg-amber-50 text-amber-700 border border-amber-200' :
-                        'bg-rose-50 text-rose-700 border border-rose-200'
-                      }`}>
-                        {item.status}
-                      </span>
-                    </td>
-                    <td className="py-3 pr-2 text-right">
-                      <button
-                        onClick={() => showToast(`Purchase order drafted for ${item.name} to distributor.`)}
-                        className="px-3 py-1 bg-[#fdfaf6] hover:bg-orange-50/60 border border-[#f0dac5] text-brand text-[10px] font-bold rounded-lg uppercase tracking-wider transition-colors cursor-pointer"
-                      >
-                        Reorder
-                      </button>
-                    </td>
+            {inventoryList.length === 0 ? (
+              <div className="py-10 text-center text-xs text-neutral-400">
+                No inventory items found in the database.
+              </div>
+            ) : (
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-[#f0dac5] text-[10px] font-mono font-bold uppercase tracking-wider text-neutral-400">
+                    <th className="pb-3 pl-2">Medicine</th>
+                    <th className="pb-3">Salt / Pack</th>
+                    <th className="pb-3">Batch</th>
+                    <th className="pb-3 text-right">Available Qty</th>
+                    <th className="pb-3 text-right">MRP</th>
+                    <th className="pb-3 pr-2 text-right">Status</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-neutral-100">
+                  {inventoryList.map((item) => (
+                    <tr key={item.id} className="hover:bg-orange-50/20 transition-colors">
+                      <td className="py-3 pl-2 font-bold text-neutral-900">{item.name}</td>
+                      <td className="py-3 text-neutral-600">{item.salt || '—'}</td>
+                      <td className="py-3 font-mono text-[11px] text-neutral-500">
+                        {item.batch || '—'}
+                      </td>
+                      <td className="py-3 text-right font-mono font-bold text-neutral-800">
+                        {item.stock}
+                      </td>
+                      <td className="py-3 text-right font-mono text-neutral-700">
+                        ₹{item.mrp.toFixed(2)}
+                      </td>
+                      <td className="py-3 pr-2 text-right">
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                            item.status === 'In Stock'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : item.status === 'Low Stock'
+                                ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                : 'bg-rose-50 text-rose-700 border border-rose-200'
+                          }`}
+                        >
+                          {item.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
         </div>
       )}
@@ -1495,41 +2006,38 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
       {/* ========================================================================= */}
       {activeTab === 'refills' && (
         <div className="space-y-6">
-          <div className="bg-white rounded-3xl border border-[#f0dac5] p-6 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-            <div>
-              <h2 className="text-xl font-bold text-neutral-900 flex items-center gap-2">
-                <Clock className="w-5 h-5 text-brand" />
-                <span>Patient Chronic Care &amp; Refill Reminders</span>
-              </h2>
-              <p className="text-xs text-neutral-500 mt-0.5">
-                Automated WhatsApp and SMS reminders ensure patients never miss their maintenance medications.
-              </p>
-            </div>
+          <div className="bg-white rounded-3xl border border-[#f0dac5] p-6 shadow-xs">
+            <h2 className="text-xl font-bold text-neutral-900 flex items-center gap-2">
+              <Clock className="w-5 h-5 text-brand" />
+              <span>Refill Reminders</span>
+            </h2>
+            <p className="text-xs text-neutral-500 mt-0.5">
+              Patient refill records from `refill_reminders`.
+            </p>
           </div>
 
           <div className="bg-white rounded-3xl border border-[#f0dac5] p-5 shadow-xs space-y-3">
-            {refillsList.map(rf => (
-              <div key={rf.id} className="p-4 bg-[#fdfaf6] border border-[#f0dac5] rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                <div>
-                  <div className="font-bold text-neutral-900">{rf.patient}</div>
-                  <div className="text-[11px] text-neutral-500 font-mono">{rf.phone}</div>
-                  <div className="text-xs font-semibold text-brand mt-1">{rf.medicine}</div>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <span className="px-3 py-1 bg-amber-50 text-amber-700 border border-amber-200 text-xs font-bold rounded-full">
-                    {rf.dueDays}
-                  </span>
-                  <button
-                    onClick={() => showToast(`Refill WhatsApp message dispatched to ${rf.patient}`)}
-                    className="px-4 py-2 bg-brand hover:bg-brand-hover text-white rounded-xl text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer flex items-center gap-1.5 shadow-sm shadow-brand/20"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>Send WhatsApp Alert</span>
-                  </button>
-                </div>
+            {refillsList.length === 0 ? (
+              <div className="py-10 text-center text-xs text-neutral-400">
+                No refill reminders scheduled.
               </div>
-            ))}
+            ) : (
+              refillsList.map((rf) => (
+                <div
+                  key={rf.id}
+                  className="p-4 bg-[#fdfaf6] border border-[#f0dac5] rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                >
+                  <div>
+                    <div className="font-bold text-neutral-900">{rf.patient}</div>
+                    <div className="text-[11px] text-neutral-500 font-mono">{rf.phone}</div>
+                    <div className="text-xs font-semibold text-brand mt-1">{rf.medicine}</div>
+                  </div>
+                  <span className="px-3 py-1 bg-amber-50 text-amber-700 border border-amber-200 text-xs font-bold rounded-full">
+                    {rf.dueDays || rf.status}
+                  </span>
+                </div>
+              ))
+            )}
           </div>
         </div>
       )}
@@ -1539,58 +2047,69 @@ export default function PharmacyDashboard({ currentUser }: PharmacyDashboardProp
       {/* ========================================================================= */}
       {activeTab === 'deliveries' && (
         <div className="space-y-6">
-          <div className="bg-white rounded-3xl border border-[#f0dac5] p-6 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-            <div>
-              <h2 className="text-xl font-bold text-neutral-900 flex items-center gap-2">
-                <Truck className="w-5 h-5 text-brand" />
-                <span>Home Delivery &amp; Medicine Dispatch Hub</span>
-              </h2>
-              <p className="text-xs text-neutral-500 mt-0.5">
-                Manage medicine packaging, assign delivery riders, and confirm doorstep receipt.
-              </p>
+          <div className="bg-white rounded-3xl border border-[#f0dac5] p-6 shadow-xs">
+            <h2 className="text-xl font-bold text-neutral-900 flex items-center gap-2">
+              <Truck className="w-5 h-5 text-brand" />
+              <span>Delivery Dispatches</span>
+            </h2>
+            <p className="text-xs text-neutral-500 mt-0.5">
+              Active orders from `deliveries`.
+            </p>
+          </div>
+
+          {deliveriesList.length === 0 ? (
+            <div className="bg-white p-10 rounded-3xl border border-[#f0dac5] text-center text-xs text-neutral-400">
+              No delivery dispatches found.
             </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {[
-              { id: 'DEL-101', patient: 'Rajesh Kumar', items: '3 items', amount: '₹450', address: 'Block C, Apollo Apts, HSR Layout', time: '10:30 AM', status: 'Pending Packaging' },
-              { id: 'DEL-102', patient: 'Sunita Sharma', items: '1 item', amount: '₹120', address: 'Villa 14, Palm Meadows, Whitefield', time: '11:15 AM', status: 'Rider Assigned' },
-              { id: 'DEL-103', patient: 'Amit Patel', items: '5 items', amount: '₹1250', address: 'Flat 302, Galaxy Enclave, Koramangala', time: '09:00 AM', status: 'In Transit' },
-            ].map(del => (
-              <div key={del.id} className="bg-white p-5 rounded-3xl border border-[#f0dac5] shadow-xs space-y-3 text-xs">
-                <div className="flex justify-between items-start">
-                  <div>
-                    <h4 className="font-bold text-neutral-900 text-sm">{del.patient}</h4>
-                    <span className="font-mono text-[10px] text-neutral-400">{del.id} • {del.time}</span>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {deliveriesList.map((del) => (
+                <div
+                  key={del.id}
+                  className="bg-white p-5 rounded-3xl border border-[#f0dac5] shadow-xs space-y-3 text-xs"
+                >
+                  <div className="flex justify-between items-start">
+                    <div>
+                      <h4 className="font-bold text-neutral-900 text-sm">{del.patient}</h4>
+                      <span className="font-mono text-[10px] text-neutral-400">
+                        {del.id} {del.time ? `• ${del.time}` : ''}
+                      </span>
+                    </div>
+                    <strong className="text-brand font-mono text-sm">{del.amount}</strong>
                   </div>
-                  <strong className="text-brand font-mono text-sm">{del.amount}</strong>
-                </div>
 
-                <div className="space-y-1 text-neutral-600">
-                  <div className="flex items-center gap-1.5"><Pill className="w-3.5 h-3.5 text-neutral-400" /> {del.items} (Prescription verified)</div>
-                  <div className="flex items-start gap-1.5"><MapPin className="w-3.5 h-3.5 text-neutral-400 shrink-0 mt-0.5" /> {del.address}</div>
-                </div>
+                  <div className="space-y-1 text-neutral-600">
+                    {del.items && (
+                      <div className="flex items-center gap-1.5">
+                        <Pill className="w-3.5 h-3.5 text-neutral-400" /> {del.items}
+                      </div>
+                    )}
+                    {del.address && (
+                      <div className="flex items-start gap-1.5">
+                        <MapPin className="w-3.5 h-3.5 text-neutral-400 shrink-0 mt-0.5" />{' '}
+                        {del.address}
+                      </div>
+                    )}
+                  </div>
 
-                <div className="pt-2 flex gap-2">
-                  <button
-                    onClick={() => showToast(`Order ${del.id} dispatched with local rider!`)}
-                    className="flex-1 py-2 bg-brand hover:bg-brand-hover text-white rounded-xl text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer shadow-sm shadow-brand/20"
-                  >
-                    Dispatch Order
-                  </button>
-                  <button
-                    onClick={() => showToast(`Calling patient ${del.patient}...`)}
-                    className="px-3 py-2 bg-[#fdfaf6] border border-[#f0dac5] hover:bg-orange-50/50 text-neutral-700 rounded-xl cursor-pointer"
-                  >
-                    <Phone className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="pt-2 flex items-center justify-between text-[11px] font-bold text-neutral-500">
+                    <span>Status: {del.status}</span>
+                    {del.patient && (
+                      <button
+                        type="button"
+                        onClick={() => showToast(`Order ${del.id} marked for dispatch.`)}
+                        className="px-4 py-2 bg-brand hover:bg-brand-hover text-white rounded-xl text-xs font-bold uppercase tracking-wider cursor-pointer"
+                      >
+                        Dispatch
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
-
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { MessageSquare, Mic, X, Send, Sparkles, Volume2, Shield, AlertTriangle, BrainCircuit } from 'lucide-react';
+import { Mic, X, Send, Sparkles, Shield } from 'lucide-react';
 import { Message, UserProfile } from '../types';
 import { GoogleGenAI, Type } from '@google/genai';
 
@@ -17,8 +17,8 @@ export default function SevaAIBot({ isOpen, onToggle, currentUser }: SevaAIBotPr
       id: 'm-initial',
       sender: 'seva-ai',
       text: 'Hello! I am Seva AI. How can I assist you with your health, symptoms, or medical queries today?',
-      timestamp: new Date()
-    }
+      timestamp: new Date(),
+    },
   ]);
   const [inputText, setInputText] = useState('');
   const [isTyping, setIsTyping] = useState(false);
@@ -27,15 +27,15 @@ export default function SevaAIBot({ isOpen, onToggle, currentUser }: SevaAIBotPr
 
   useEffect(() => {
     if (currentUser) {
-      setMessages(prev => {
+      setMessages((prev) => {
         if (prev.length <= 1) {
           return [
             {
               id: 'm-initial',
               sender: 'seva-ai',
               text: `Hello ${currentUser.name}! I am Seva AI. I have access to your health profile context. What medical or health questions can I help you with today?`,
-              timestamp: new Date()
-            }
+              timestamp: new Date(),
+            },
           ];
         }
         return prev;
@@ -50,93 +50,109 @@ export default function SevaAIBot({ isOpen, onToggle, currentUser }: SevaAIBotPr
   }, [messages, isTyping]);
 
   const handleSend = async (textToSend: string) => {
-    if (!textToSend.trim()) return;
+    const trimmed = textToSend.trim();
+    if (!trimmed || isTyping) return;
 
     const userMsg: Message = {
       id: `m-u-${Date.now()}`,
       sender: 'user',
-      text: textToSend,
-      timestamp: new Date()
+      text: trimmed,
+      timestamp: new Date(),
     };
 
-    setMessages(prev => [...prev, userMsg]);
+    const nextHistory = [...messages, userMsg];
+    setMessages(nextHistory);
     setInputText('');
     setIsTyping(true);
 
     try {
-      const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
+      const apiKey = (import.meta.env.VITE_GEMINI_API_KEY || '').trim();
       if (!apiKey) {
-        throw new Error('Gemini API key is missing.');
+        throw new Error('VITE_GEMINI_API_KEY is missing in frontend .env.');
       }
 
       const ai = new GoogleGenAI({ apiKey });
 
-      const profileContext = currentUser ? `
-        User Profile Context:
-        - Name: ${currentUser.name}
-        - Blood Group: ${currentUser.bloodGroup || 'Not specified'}
-        - Known Allergies: ${currentUser.allergies || 'None'}
-        - Chronic Conditions: ${currentUser.chronicConditions || 'None'}
-        - Smoking Habit: ${currentUser.smokingHabit || 'Non-smoker'}
-        - Drinking Habit: ${currentUser.drinkingHabit || 'Non-drinker'}
-        - Stress Level: ${currentUser.stressLevel || 'Normal'}
-      ` : 'User is currently unauthenticated / guest.';
+      const profileContext = currentUser
+        ? `
+User Profile Context:
+- Name: ${currentUser.name}
+- Blood Group: ${currentUser.bloodGroup || 'Not specified'}
+- Known Allergies: ${currentUser.allergies || 'None'}
+- Chronic Conditions: ${currentUser.chronicConditions || 'None'}
+- Smoking Habit: ${currentUser.smokingHabit || 'Non-smoker'}
+- Drinking Habit: ${currentUser.drinkingHabit || 'Non-drinker'}
+- Stress Level: ${currentUser.stressLevel || 'Normal'}
+`
+        : 'User is currently unauthenticated / guest.';
+
+      const recentConversation = nextHistory
+        .slice(-6)
+        .map((m) => `${m.sender === 'user' ? 'User' : 'Seva AI'}: ${m.text}`)
+        .join('\n');
 
       const prompt = `
-        You are Seva AI, a highly intelligent and helpful AI assistant.
+You are Seva AI, a helpful clinical and healthcare assistant for SevaDharam.
 
-        ${profileContext}
+${profileContext}
 
-        User Question: "${textToSend}"
+Recent Conversation:
+${recentConversation}
 
-        INSTRUCTIONS:
-        1. STRICT DOMAIN ISOLATION: Evaluate if the user's question is related to medicine, health, symptoms, nutrition, fitness, mental health, general human biology, OR questions about how to use this Sevadharm website and its features.
-        2. IF OUT OF BOUNDS: Set "isMedical" to false. In "responseText", politely inform the user that you are dedicated strictly to health, medical queries, and website assistance, and decline to answer the unrelated topic.
-        3. IF IN BOUNDS: Set "isMedical" to true. In "responseText", respond naturally and insightfully as Seva AI. 
-        4. CRITICAL FORMATTING: Keep your responses brief, precise, and straight to the point. Do not write long paragraphs. Do not output JSON within the responseText, just natural conversational text.
-      `;
+Latest User Question: "${trimmed}"
+
+INSTRUCTIONS:
+1. STRICT DOMAIN ISOLATION: Evaluate if the user's question is related to medicine, health, symptoms, nutrition, fitness, mental health, general human biology, OR questions about how to use the SevaDharam website and its features.
+2. IF OUT OF BOUNDS: Set "isMedical" to false. In "responseText", politely state that Seva AI only answers health, medical, and SevaDharam platform questions.
+3. IF IN BOUNDS: Set "isMedical" to true. In "responseText", answer the user's specific question directly, clearly, and concisely.
+4. Keep responses brief, practical, and easy to read in plain conversational text without JSON formatting.
+`;
 
       const response = await ai.models.generateContent({
-        model: 'gemini-3.6-flash',
-        contents: [prompt],
+        model: 'gemini-3.5-flash-lite',
+        contents: prompt,
         config: {
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
             properties: {
               isMedical: { type: Type.BOOLEAN },
-              responseText: { type: Type.STRING }
+              responseText: { type: Type.STRING },
             },
-            required: ['isMedical', 'responseText']
-          }
-        }
+            required: ['isMedical', 'responseText'],
+          },
+        },
       });
 
       if (!response.text) {
-        throw new Error('No response from Gemini API.');
+        throw new Error('Empty response returned by Gemini API.');
       }
 
-      const data = JSON.parse(response.text);
+      const parsed = JSON.parse(response.text);
+      const replyText =
+        typeof parsed?.responseText === 'string' && parsed.responseText.trim()
+          ? parsed.responseText.trim()
+          : response.text.trim();
 
       const aiMsg: Message = {
         id: `m-ai-${Date.now()}`,
         sender: 'seva-ai',
-        text: data.responseText,
-        timestamp: new Date()
+        text: replyText,
+        timestamp: new Date(),
       };
 
-      setMessages(prev => [...prev, aiMsg]);
-      setIsTyping(false);
-
-    } catch (err) {
-      console.error('AI response error:', err);
-      const fallbackMsg: Message = {
+      setMessages((prev) => [...prev, aiMsg]);
+    } catch (err: any) {
+      console.error('Seva AI error:', err);
+      const detail = err?.message || 'Unable to reach Gemini API.';
+      const errorMsg: Message = {
         id: `m-ai-${Date.now()}`,
         sender: 'seva-ai',
-        text: "I am Seva AI. I'm here to assist with health, medical questions, and navigating this website. Please try asking your question again in a moment.",
-        timestamp: new Date()
+        text: `Seva AI could not complete that request: ${detail}`,
+        timestamp: new Date(),
       };
-      setMessages(prev => [...prev, fallbackMsg]);
+      setMessages((prev) => [...prev, errorMsg]);
+    } finally {
       setIsTyping(false);
     }
   };
@@ -144,22 +160,21 @@ export default function SevaAIBot({ isOpen, onToggle, currentUser }: SevaAIBotPr
   const handleVoiceSimulation = () => {
     if (isListening) {
       setIsListening(false);
-    } else {
-      setIsListening(true);
-      setTimeout(() => {
-        setIsListening(false);
-        const sampleSpoken = "I have had a migraine and nausea for the past few hours.";
-        handleSend(sampleSpoken);
-      }, 3000);
+      return;
     }
+    setIsListening(true);
+    setTimeout(() => {
+      setIsListening(false);
+      handleSend('I have had a migraine and nausea for the past few hours.');
+    }, 3000);
   };
 
   return (
     <>
-      {/* Floating Action Buttons Container */}
       <div className="fixed bottom-24 right-6 z-40 flex flex-col items-end gap-6">
         <motion.button
           id="seva-ai-floating-btn"
+          type="button"
           onClick={onToggle}
           whileHover={{ scale: 1.05 }}
           whileTap={{ scale: 0.95 }}
@@ -172,7 +187,6 @@ export default function SevaAIBot({ isOpen, onToggle, currentUser }: SevaAIBotPr
         </motion.button>
       </div>
 
-      {/* Floating Chat Panel */}
       <AnimatePresence>
         {isOpen && (
           <motion.div
@@ -195,26 +209,34 @@ export default function SevaAIBot({ isOpen, onToggle, currentUser }: SevaAIBotPr
                   </div>
                 </div>
               </div>
-              <button onClick={onToggle} className="p-1.5 rounded-lg hover:bg-white/10 text-white/80 hover:text-white transition-all cursor-pointer">
+              <button
+                type="button"
+                onClick={onToggle}
+                className="p-1.5 rounded-lg hover:bg-white/10 text-white/80 hover:text-white transition-all cursor-pointer"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <div className="px-4 py-2 bg-brand-light border-b border-brand-soft flex items-center gap-2 text-xs text-brand-dark">
               <Shield className="w-3.5 h-3.5" />
-              <span>Dedicated strictly to medical consultations and Sevadharm website assistance.</span>
+              <span>Dedicated strictly to medical consultations and SevaDharam website assistance.</span>
             </div>
 
             <div className="flex-1 p-4 overflow-y-auto custom-scrollbar space-y-4 bg-neutral-50/50">
               {messages.map((msg) => (
-                <div key={msg.id} className={`flex ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}>
-                  <div className={`max-w-[85%] rounded-2xl p-3.5 ${msg.sender === 'user'
-                    ? 'bg-brand text-white rounded-br-none'
-                    : 'bg-white text-neutral-800 shadow-sm border border-neutral-100 rounded-bl-none'
-                    }`}>
-                    {/* Plain text conversational response */}
+                <div
+                  key={msg.id}
+                  className={`flex ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}
+                >
+                  <div
+                    className={`max-w-[85%] rounded-2xl p-3.5 ${
+                      msg.sender === 'user'
+                        ? 'bg-brand text-white rounded-br-none'
+                        : 'bg-white text-neutral-800 shadow-sm border border-neutral-100 rounded-bl-none'
+                    }`}
+                  >
                     <p className="text-sm leading-relaxed whitespace-pre-line">{msg.text}</p>
-
                     <span className="text-[9px] block text-right mt-1 opacity-60">
                       {msg.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                     </span>
@@ -225,9 +247,18 @@ export default function SevaAIBot({ isOpen, onToggle, currentUser }: SevaAIBotPr
               {isTyping && (
                 <div className="flex justify-start">
                   <div className="bg-white border border-neutral-100 shadow-sm rounded-2xl rounded-bl-none p-3 flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-neutral-300 animate-bounce" style={{ animationDelay: '0ms' }} />
-                    <span className="w-2 h-2 rounded-full bg-neutral-300 animate-bounce" style={{ animationDelay: '150ms' }} />
-                    <span className="w-2 h-2 rounded-full bg-neutral-300 animate-bounce" style={{ animationDelay: '300ms' }} />
+                    <span
+                      className="w-2 h-2 rounded-full bg-neutral-300 animate-bounce"
+                      style={{ animationDelay: '0ms' }}
+                    />
+                    <span
+                      className="w-2 h-2 rounded-full bg-neutral-300 animate-bounce"
+                      style={{ animationDelay: '150ms' }}
+                    />
+                    <span
+                      className="w-2 h-2 rounded-full bg-neutral-300 animate-bounce"
+                      style={{ animationDelay: '300ms' }}
+                    />
                   </div>
                 </div>
               )}
@@ -242,13 +273,30 @@ export default function SevaAIBot({ isOpen, onToggle, currentUser }: SevaAIBotPr
                   exit={{ height: 0, opacity: 0 }}
                   className="bg-brand-soft border-t border-brand-soft flex flex-col items-center justify-center py-2 text-brand"
                 >
-                  <span className="text-xs font-mono font-bold tracking-wider uppercase animate-pulse mb-1">Listening to symptoms...</span>
+                  <span className="text-xs font-mono font-bold tracking-wider uppercase animate-pulse mb-1">
+                    Listening to symptoms...
+                  </span>
                   <div className="flex items-center gap-1.5">
-                    <span className="w-1.5 h-6 rounded-full bg-brand animate-bounce" style={{ animationDelay: '0.1s' }} />
-                    <span className="w-1.5 h-10 rounded-full bg-brand animate-bounce" style={{ animationDelay: '0.3s' }} />
-                    <span className="w-1.5 h-12 rounded-full bg-brand animate-bounce" style={{ animationDelay: '0.5s' }} />
-                    <span className="w-1.5 h-8 rounded-full bg-brand animate-bounce" style={{ animationDelay: '0.2s' }} />
-                    <span className="w-1.5 h-4 rounded-full bg-brand animate-bounce" style={{ animationDelay: '0.4s' }} />
+                    <span
+                      className="w-1.5 h-6 rounded-full bg-brand animate-bounce"
+                      style={{ animationDelay: '0.1s' }}
+                    />
+                    <span
+                      className="w-1.5 h-10 rounded-full bg-brand animate-bounce"
+                      style={{ animationDelay: '0.3s' }}
+                    />
+                    <span
+                      className="w-1.5 h-12 rounded-full bg-brand animate-bounce"
+                      style={{ animationDelay: '0.5s' }}
+                    />
+                    <span
+                      className="w-1.5 h-8 rounded-full bg-brand animate-bounce"
+                      style={{ animationDelay: '0.2s' }}
+                    />
+                    <span
+                      className="w-1.5 h-4 rounded-full bg-brand animate-bounce"
+                      style={{ animationDelay: '0.4s' }}
+                    />
                   </div>
                 </motion.div>
               )}
@@ -256,9 +304,13 @@ export default function SevaAIBot({ isOpen, onToggle, currentUser }: SevaAIBotPr
 
             <div className="p-3 bg-white border-t border-neutral-100 flex items-center gap-2">
               <button
+                type="button"
                 onClick={handleVoiceSimulation}
-                className={`p-3 rounded-xl transition-all cursor-pointer ${isListening ? 'bg-red-600 text-white animate-pulse' : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
-                  }`}
+                className={`p-3 rounded-xl transition-all cursor-pointer ${
+                  isListening
+                    ? 'bg-red-600 text-white animate-pulse'
+                    : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
+                }`}
                 title="Speak Symptoms"
               >
                 <Mic className="w-5 h-5" />
@@ -272,6 +324,7 @@ export default function SevaAIBot({ isOpen, onToggle, currentUser }: SevaAIBotPr
                 className="flex-1 px-4 py-3 rounded-xl border border-neutral-200 focus:border-brand focus:ring-2 focus:ring-brand/20 transition-all outline-none text-sm"
               />
               <button
+                type="button"
                 onClick={() => handleSend(inputText)}
                 className="p-3 rounded-xl bg-brand hover:bg-brand-hover text-white shadow-md shadow-brand/20 transition-all cursor-pointer"
               >
@@ -284,3 +337,4 @@ export default function SevaAIBot({ isOpen, onToggle, currentUser }: SevaAIBotPr
     </>
   );
 }
+
