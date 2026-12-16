@@ -573,6 +573,21 @@ async def review_doctor_application(request: Request, application_id: str, body:
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Review process failed: {str(e)}")
+
+from fastapi import Query
+
+@app.get("/api/labs/bookings")
+def get_lab_bookings(patient_email: str = Query(...)):
+    # If using a Supabase table, e.g. lab_bookings:
+    # res = supabase.table("lab_bookings").select("*").eq("patient_email", patient_email).order("created_at", desc=True).execute()
+    # return {"data": res.data or []}
+
+    # Or if storing in an in-memory list/dict in main.py:
+    matching = [
+        b for b in lab_bookings_store
+        if b.get("patient_email", "").lower() == patient_email.lower()
+    ]
+    return {"data": matching}
 # ==========================================
 # --- SENTRY DEBUG / TESTING ROUTE ---
 # ==========================================
