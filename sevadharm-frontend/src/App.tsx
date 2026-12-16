@@ -63,8 +63,6 @@ export default function App() {
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isSevaAiOpen, setIsSevaAiOpen] = useState(false);
   const [isReminderDismissed, setIsReminderDismissed] = useState(false);
-  
-  // ADDED: Maintenance Mode State (Set to true to activate frosted glass lock)
   const isUnderMaintenance = import.meta.env.VITE_MAINTENANCE_MODE === 'true';
   
   const [userBookings, setUserBookings] = useState<Booking[]>([]);
@@ -759,12 +757,7 @@ export default function App() {
                 )}
                 {portalTab === 'pharmacy-dashboard' && (
                   <motion.div key="portal-pharmacy-dashboard" className="w-full h-full" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-                    <PharmacyDashboard
-                      currentUser={currentUser}
-                      onLogout={handleLogOut}
-                      onNavigateHome={() => navigate('/')}
-                      onNavigatePatient={() => navigate('/portal/dashboard')}
-                    />
+                    <PharmacyDashboard currentUser={currentUser} />
                   </motion.div>
                 )}
                 {portalTab === 'pharmacy-dashboard' && currentUser && (

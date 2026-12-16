@@ -1,20 +1,8 @@
-<<<<<<< HEAD
 import React, { useEffect, useRef } from 'react';
 import '../portal.css';
 import PortalSvgDefs from './PortalSvgDefs';
 import { pharmacyPortalHtml } from './portalHtml';
 import { initPortalEngine } from './portalEngine.js';
-=======
-import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
-import { 
-  Store, Building2, FileCheck, Stethoscope, Users, Receipt, AlertCircle, 
-  CheckCircle, Clock, Search, Bell, Upload, Camera, Printer, Phone, Calendar, 
-  ArrowRight, ShieldCheck, ChevronRight, Package, Truck, Pill, Trash2, Plus, 
-  RefreshCw, Send, CheckCircle2, FileText, Check, AlertTriangle, Sparkles, 
-  DollarSign, Smartphone, Eye, ExternalLink, Filter, MapPin, X
-} from 'lucide-react';
->>>>>>> a260fa9d5a9b175b110507489a50ae216096fb9a
 
 interface PharmacyDashboardProps {
   currentUser?: any;

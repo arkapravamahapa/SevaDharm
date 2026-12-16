@@ -48,8 +48,8 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 if GEMINI_API_KEY:
     genai.configure(api_key=GEMINI_API_KEY)
 
-# Set to True to put backend under maintenance mode
-MAINTENANCE_MODE = False
+# Set to True to put the backend under maintenance mode
+MAINTENANCE_MODE = os.getenv("MAINTENANCE_MODE", "false").strip().lower() == "true"
 
 # Initialize Supabase Admin Client gracefully
 if SUPABASE_URL and SUPABASE_KEY:
@@ -76,10 +76,15 @@ app = FastAPI(
 # ==========================================
 @app.middleware("http")
 async def check_maintenance_mode(request: Request, call_next):
-    if MAINTENANCE_MODE and not request.url.path.startswith(("/static", "/api/patient/dashboard", "/api/mobile")):
+    if MAINTENANCE_MODE and not request.url.path.startswith(
+        ("/api/health", "/static", "/api/patient/dashboard", "/api/mobile")
+    ):
         return JSONResponse(
             status_code=503,
-            content={"detail": "System is under scheduled maintenance. Please check back later."}
+            content={
+                "status": "error",
+                "message": "Seva-Dharm API is temporarily under maintenance to comply with updated government healthcare regulations."
+            }
         )
     return await call_next(request)
 

@@ -1,58 +1,8 @@
-<<<<<<< HEAD
 import React, { useEffect, useRef } from 'react';
 import '../portal.css';
 import PortalSvgDefs from './PortalSvgDefs';
 import { doctorPortalHtml } from './portalHtml';
 import { initPortalEngine } from './portalEngine.js';
-=======
-import React, { useEffect, useState, useMemo } from 'react';
-import { 
-  Video, User, CheckCircle2, ArrowRight, Home, UserCircle, 
-  LogOut, AlertTriangle, Sparkles, Calendar, History, Loader2,
-  Clock, CheckCircle, X, FileText, CalendarPlus, Plus, Trash2,
-  Bell, AlertCircle as AlertCircleIcon, PhoneCall, Check, ExternalLink, RefreshCw, CalendarDays, UserX
-} from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
-import { supabase } from '../supabase';
-import { UserProfile } from '../types';
-import VideoConsultation from './VideoConsultation';
-
-interface DoctorProfile {
-  id: string;
-  full_name: string;
-  role: string;
-  specialty?: string;
-  avatar_url?: string;
-  profilePic?: string;
-  userId?: string;
-  available_slots?: string[];
-  available_days?: string[];
-}
-
-interface Appointment {
-  id: string;
-  doctor_id: string;
-  patient_id?: string;
-  patient_name: string;
-  patient_email?: string;
-  patient_phone?: string;
-  scheduled_at: string;
-  status: 'live' | 'scheduled' | 'completed' | 'cancelled' | 'delayed';
-  appointment_type: 'online' | 'offline' | 'Video Consult' | 'In-Person Visit';
-  room_url?: string;
-  diagnosis?: string;
-  notes?: string;
-}
-
-interface TimeSlot {
-  id: string;
-  date: string;
-  time: string;
-  type: 'online' | 'offline';
-  isBooked: boolean;
-  patientName?: string;
-}
->>>>>>> a260fa9d5a9b175b110507489a50ae216096fb9a
 
 interface DoctorDashboardProps {
   currentUser?: any;
