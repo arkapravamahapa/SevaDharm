@@ -1,13 +1,19 @@
 import os
 import time
 import json
+import asyncio
+import math
+import random
+import re
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Literal, Optional
 import httpx
 import sentry_sdk
 import google.generativeai as genai
-from fastapi import FastAPI, HTTPException, Depends, Request
+from fastapi import FastAPI, HTTPException, Depends, File, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator, model_validator
 from supabase import create_client, Client
 from dotenv import load_dotenv
 
@@ -19,6 +25,7 @@ from slowapi.middleware import SlowAPIMiddleware
 
 # Import all your modular routers
 from app.routers import hospitals, doctors, products, labs, records, triage_sos, webhooks
+from app.report_decoder import decode_upload
 
 # Import your security dependency
 from dependencies import verify_supabase_token
@@ -170,42 +177,144 @@ async def get_doctors(request: Request, specialty: str = None):
 # ==========================================
 # --- MOBILE APP: PATIENT PROFILE (GET) ---
 # ==========================================
+_PROFILE_COLUMNS = {
+    "phone", "full_name", "age", "gender", "blood_group", "preferred_language",
+    "email", "role", "verification_status", "is_profile_complete", "document_url",
+    "bio", "avatar_url", "fee", "location", "experience", "center_type",
+    "emergency_beds", "lat", "lng", "credential_url", "available_slots",
+    "available_days",
+}
+_BIOMETRIC_FIELDS = {
+    "height_cm": ("height_cm", "height"),
+    "weight_kg": ("weight_kg", "weight"),
+    "blood_pressure": ("blood_pressure", "bp_reading"),
+    "pulse_bpm": ("pulse_bpm",),
+    "blood_sugar_mg_dl": ("blood_sugar_mg_dl", "sugar_mg_dl"),
+    "spo2_percent": ("spo2_percent", "spo2_pct"),
+    "smoking_habit": ("smoking_habit",),
+    "alcohol_habit": ("alcohol_habit",),
+    "physical_activity": ("physical_activity", "activity_level"),
+    "diet_pattern": ("diet_pattern", "diet_habit"),
+    "sleep_cycle": ("sleep_cycle", "sleep_avg"),
+    "hydration_liters": ("hydration_liters", "water_intake"),
+}
+_PROFILE_BIOMETRIC_ALIASES = {
+    "height_cm": "height_cm",
+    "weight_kg": "weight_kg",
+    "bmi": "bmi",
+    "bmi_category": "bmi_category",
+    "bp_reading": "blood_pressure",
+    "pulse_bpm": "pulse_bpm",
+    "sugar_mg_dl": "blood_sugar_mg_dl",
+    "spo2_pct": "spo2_percent",
+    "smoking_habit": "smoking_habit",
+    "alcohol_habit": "alcohol_habit",
+    "activity_level": "physical_activity",
+    "diet_habit": "diet_pattern",
+    "sleep_avg": "sleep_cycle",
+    "water_intake": "hydration_liters",
+}
+
+
+def _number_or_none(value: Any) -> Optional[float]:
+    try:
+        number = float(value)
+        return number if math.isfinite(number) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _get_latest_patient_biometrics(patient_id: str) -> Dict[str, Any]:
+    try:
+        response = (
+            supabase.table("patient_biometrics")
+            .select("*")
+            .eq("patient_id", patient_id)
+            .order("recorded_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+        return response.data[0] if response.data else {}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch patient biometrics: {str(e)}") from e
+
+
+def _get_recent_consultations(patient_id: str) -> List[Dict[str, Any]]:
+    last_error = None
+    for order_column in ("scheduled_at", "appointment_date", "created_at"):
+        try:
+            response = (
+                supabase.table("appointments")
+                .select("*")
+                .eq("patient_id", patient_id)
+                .order(order_column, desc=True)
+                .limit(10)
+                .execute()
+            )
+            return response.data or []
+        except Exception as e:
+            message = str(e).lower()
+            if order_column in message and (
+                "column" in message or "schema cache" in message or "42703" in message
+            ):
+                last_error = e
+                continue
+            raise HTTPException(status_code=500, detail=f"Failed to fetch consultations: {str(e)}") from e
+    raise HTTPException(status_code=500, detail=f"Failed to order recent consultations: {str(last_error)}") from last_error
+
+
+def _build_patient_profile(profile: Dict[str, Any], patient_id: str) -> Dict[str, Any]:
+    merged = dict(profile)
+    full_name = profile.get("full_name") or profile.get("name")
+    merged["full_name"] = full_name
+    merged["name"] = full_name
+
+    biometrics = _get_latest_patient_biometrics(patient_id)
+    for profile_field, biometric_field in _PROFILE_BIOMETRIC_ALIASES.items():
+        if biometric_field in biometrics:
+            merged[profile_field] = biometrics[biometric_field]
+
+    height_cm = _number_or_none(merged.get("height_cm"))
+    weight_kg = _number_or_none(merged.get("weight_kg"))
+    bmi = _number_or_none(merged.get("bmi"))
+    if height_cm is not None and height_cm > 0 and weight_kg is not None and weight_kg > 0:
+        bmi = weight_kg / ((height_cm / 100) ** 2)
+        merged["bmi"] = bmi
+    if bmi is not None:
+        merged["bmi_category"] = (
+            "Underweight" if bmi < 18.5
+            else "Normal Weight" if bmi < 25
+            else "Overweight" if bmi < 30
+            else "Obese"
+        )
+
+    merged["recent_consultations"] = _get_recent_consultations(patient_id)
+    return merged
+
+
 @app.get("/api/patient/profile")
 @limiter.limit("40/minute")
 async def get_patient_profile(request: Request, patient_id: str = None):
     if not supabase:
         raise HTTPException(status_code=500, detail="Database missing.")
+    if not patient_id:
+        raise HTTPException(status_code=400, detail="A patient_id is required.")
     try:
-        query = supabase.table("patients").select("*").limit(1)
-        if patient_id:
-            query = query.eq("id", patient_id)
-        
-        res = query.execute()
-        if res.data:
-            return res.data[0]
-
-        # Realistic Fallback Profile for Testing when table is empty
-        return {
-            "name": "Arkaprava Mahapa",
-            "age": 21,
-            "gender": "Male",
-            "blood_group": "O+",
-            "abha_id": "91-8842-1920-4411",
-            "height_cm": 170.0,
-            "weight_kg": 65.0,
-            "bp_reading": "120 / 80 mmHg",
-            "pulse_bpm": 72,
-            "sugar_mg_dl": 90,
-            "spo2_pct": 98,
-            "smoking_habit": "Non-Smoker",
-            "alcohol_habit": "Teetotaler",
-            "activity_level": "Moderate (45m Daily Walk)",
-            "diet_habit": "Balanced",
-            "sleep_avg": "7.5 hrs",
-            "water_intake": "2.8 L / day"
-        }
+        response = (
+            supabase.table("profiles")
+            .select("*")
+            .eq("id", patient_id)
+            .limit(1)
+            .execute()
+        )
+        if not response.data:
+            raise HTTPException(status_code=404, detail="Patient profile not found.")
+        profile = _build_patient_profile(response.data[0], patient_id)
+        return {**profile, "profile": profile}
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=f"Failed to fetch patient profile: {str(e)}") from e
 
 # ==========================================
 # --- MOBILE APP: UPDATE PATIENT PROFILE (POST) ---
@@ -215,10 +324,74 @@ async def get_patient_profile(request: Request, patient_id: str = None):
 async def update_patient_profile(request: Request, body: dict):
     if not supabase:
         raise HTTPException(status_code=500, detail="Database missing.")
+    patient_id = body.get("patient_id") or body.get("id")
+    if not patient_id:
+        raise HTTPException(status_code=400, detail="A patient_id is required.")
     try:
-        # Inserts/Updates patient vitals in DB
-        return {"status": "success", "message": "Profile updated."}
+        existing_response = (
+            supabase.table("profiles")
+            .select("*")
+            .eq("id", patient_id)
+            .limit(1)
+            .execute()
+        )
+        profile_row = dict(existing_response.data[0]) if existing_response.data else {}
+        profile_row["id"] = patient_id
+        if "full_name" not in body and "name" in body:
+            profile_row["full_name"] = body["name"]
+        for key, value in body.items():
+            if key in _PROFILE_COLUMNS:
+                profile_row[key] = value
+        profile_row["updated_at"] = datetime.now(timezone.utc).isoformat()
+        saved = (
+            supabase.table("profiles")
+            .upsert(profile_row, on_conflict="id")
+            .execute()
+        )
+        saved_profile = saved.data[0] if saved.data else profile_row
+
+        biometric_keys = {key for keys in _BIOMETRIC_FIELDS.values() for key in keys}
+        if biometric_keys.intersection(body):
+            latest = _get_latest_patient_biometrics(patient_id)
+            snapshot: Dict[str, Any] = {
+                "patient_id": patient_id,
+                "recorded_at": datetime.now(timezone.utc).isoformat(),
+            }
+            for column in _BIOMETRIC_FIELDS:
+                if column in latest:
+                    snapshot[column] = latest[column]
+            for column, aliases in _BIOMETRIC_FIELDS.items():
+                for alias in aliases:
+                    if alias in body:
+                        snapshot[column] = body[alias]
+                        break
+            for column in ("bmi", "bmi_category"):
+                if column in latest:
+                    snapshot[column] = latest[column]
+            height_cm = _number_or_none(snapshot.get("height_cm"))
+            weight_kg = _number_or_none(snapshot.get("weight_kg"))
+            if height_cm is not None and height_cm > 0 and weight_kg is not None and weight_kg > 0:
+                bmi = weight_kg / ((height_cm / 100) ** 2)
+                snapshot["bmi"] = bmi
+                snapshot["bmi_category"] = (
+                    "Underweight" if bmi < 18.5
+                    else "Normal Weight" if bmi < 25
+                    else "Overweight" if bmi < 30
+                    else "Obese"
+                )
+            elif any(key in body for key in ("height_cm", "height", "weight_kg", "weight")):
+                snapshot.pop("bmi", None)
+                snapshot.pop("bmi_category", None)
+            supabase.table("patient_biometrics").insert(snapshot).execute()
+
+        return {
+            "status": "success",
+            "message": "Profile updated.",
+            "profile": _build_patient_profile(saved_profile, patient_id),
+        }
     except Exception as e:
+        if isinstance(e, HTTPException):
+            raise
         raise HTTPException(status_code=500, detail=str(e))
 
 # ==========================================
@@ -372,27 +545,145 @@ async def chat_with_seva_ai(request: Request, body: ChatMessage):
 # ==========================================
 # --- MOBILE APP: AI SYMPTOM ANALYZER (POST) ---
 # ==========================================
-@app.post("/api/ai/analyze-symptoms")
+class SymptomAnalysisResponse(BaseModel):
+    severity: str
+    color: Literal["emergency", "brand", "success"]
+    score: int = Field(ge=0, le=100)
+    possibleCauses: List[str]
+    remedies: List[str]
+    specialty: str
+    urgent: bool
+
+    @field_validator("remedies")
+    @classmethod
+    def reject_medication_recommendations(cls, remedies: List[str]) -> List[str]:
+        prohibited_terms = re.compile(
+            r"\b(medicines?|medications?|drugs?|prescriptions?|antibiotics?|"
+            r"painkillers?|tablets?|pills?|capsules?|dosages?|doses?|"
+            r"ibuprofen|paracetamol|acetaminophen|aspirin)\b",
+            re.IGNORECASE,
+        )
+        if any(prohibited_terms.search(remedy) for remedy in remedies):
+            raise ValueError("Remedies must not recommend medicines or drugs.")
+        return remedies
+
+    @model_validator(mode="after")
+    def validate_urgent_color(self):
+        if self.urgent != (self.color == "emergency"):
+            raise ValueError("Urgent assessments must use the emergency color.")
+        return self
+
+
+class SymptomRequest(BaseModel):
+    symptoms: Optional[str] = None
+    message: Optional[str] = None
+    patient_id: Optional[str] = None
+
+
+def _is_transient_gemini_error(error: Exception) -> bool:
+    code = getattr(error, "code", "")
+    if callable(code):
+        code = code()
+    status_value = getattr(error, "status", "")
+    if callable(status_value):
+        status_value = status_value()
+    details = f"{code} {status_value} {error}".upper()
+    return any(marker in details for marker in ("429", "503", "UNAVAILABLE", "RESOURCE_EXHAUSTED"))
+
+
+async def _generate_symptom_analysis(model_name: str, prompt: str):
+    model = genai.GenerativeModel(model_name)
+    for attempt in range(3):
+        try:
+            return await model.generate_content_async(
+                prompt,
+                generation_config={
+                    "response_mime_type": "application/json",
+                    "temperature": 0.2,
+                },
+            )
+        except Exception as e:
+            if not _is_transient_gemini_error(e) or attempt == 2:
+                raise
+            await asyncio.sleep(0.2 * (2 ** attempt) + random.uniform(0, 0.1))
+
+
+@app.post("/api/ai/analyze-symptoms", response_model=SymptomAnalysisResponse)
 @limiter.limit("20/minute")
-async def analyze_symptoms_ai(request: Request, body: ChatMessage):
+async def analyze_symptoms_ai(request: Request, body: SymptomRequest):
     if not GEMINI_API_KEY:
         raise HTTPException(status_code=500, detail="Gemini API Key missing.")
+    symptoms_text = body.symptoms or body.message
+    if not symptoms_text or not symptoms_text.strip():
+        raise HTTPException(status_code=400, detail="The symptom message must not be empty.")
+
+    prompt = f"""
+You are Seva-Dharm AI, a careful clinical triage assistant. Assess the patient's
+symptoms without diagnosing. Return only a JSON object with these exact fields:
+severity (concise human-readable triage level), color (exactly "emergency",
+"brand", or "success"), score (integer 0 to 100), possibleCauses (short list),
+remedies (practical non-drug self-care and safety steps), specialty, and urgent
+(boolean). Never recommend or name any medicine, medication, drug, dose, or
+prescription. For immediate danger, urgent must be true and color must be
+"emergency"; otherwise urgent must be false and color must not be "emergency".
+Encourage professional evaluation when symptoms are persistent, worsening, or
+concerning. Do not invent patient details.
+
+Patient symptoms: {symptoms_text.strip()}
+"""
     try:
-        model = genai.GenerativeModel("gemini-1.5-flash")
-        prompt = f"""
-        You are a medical AI. The patient reports: '{body.message}'.
-        Return ONLY a raw JSON object with the following exact keys:
-        - "probCondition" (string: short name of the likely condition)
-        - "urgency" (string: e.g., 'Mild - Non-Emergency', 'High - See Doctor')
-        - "tips" (array of 3 short strings: immediate relief actions)
-        Do not include markdown blocks or any other text.
-        """
-        response = model.generate_content(prompt)
-        clean_json = response.text.replace("```json", "").replace("```", "").strip()
+        try:
+            response = await _generate_symptom_analysis("gemini-1.5-flash", prompt)
+        except Exception as primary_error:
+            fallback_model = (os.getenv("GEMINI_FALLBACK_MODEL") or "").strip()
+            if (
+                not _is_transient_gemini_error(primary_error)
+                or not fallback_model
+                or fallback_model == "gemini-1.5-flash"
+            ):
+                raise
+            response = await _generate_symptom_analysis(fallback_model, prompt)
+        clean_json = (response.text or "").strip()
+        if clean_json.startswith("```"):
+            clean_json = re.sub(r"^```(?:json)?\s*|\s*```$", "", clean_json, flags=re.IGNORECASE).strip()
         result = json.loads(clean_json)
-        return result
+        return SymptomAnalysisResponse(**result)
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        response_status = 503 if _is_transient_gemini_error(e) else 500
+        raise HTTPException(
+            status_code=response_status,
+            detail=f"Gemini symptom analysis failed: {str(e)}",
+        ) from e
+
+
+class ReportDecodeLabRow(BaseModel):
+    name: str
+    value: str
+    unit: str = ""
+    referenceRange: str = ""
+    status: Literal["Normal", "Low", "High", "Borderline", "Unknown"] = "Unknown"
+
+
+class ReportDecodeMetadata(BaseModel):
+    filename: str
+    content_type: str
+
+
+class ReportDecodeResponse(BaseModel):
+    explanation: str
+    summary: str
+    keyFindings: List[str]
+    recommendations: List[str]
+    labRows: List[ReportDecodeLabRow]
+    metadata: Optional[ReportDecodeMetadata] = None
+
+
+@app.post("/api/ai/decode-report", response_model=ReportDecodeResponse)
+@limiter.limit("10/minute")
+async def decode_lab_report(request: Request, file: UploadFile = File(...)):
+    return await decode_upload(file)
 
 # ==========================================
 # --- MOBILE APP: FILE UPLOADS (POST) ---
