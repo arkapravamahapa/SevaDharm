@@ -408,47 +408,135 @@ async def get_patient_dashboard(request: Request, patient_id: str = None):
     if not supabase:
         raise HTTPException(status_code=500, detail="Database configuration missing.")
 
+    next_appt = {"date": "No upcoming", "doctor": "Book now"}
+    vitals_data = {"bmi": "N/A", "status": "Needs Update"}
+    latest_report = {"title": "No Reports", "date": "N/A", "status": "Unknown"}
+
+    # 1. Appointments (uses scheduled_at, with fallback order columns if needed)
     try:
-        appt_query = supabase.table("appointments").select("*, doctors(name)").eq("status", "scheduled")
-        if patient_id:
-            appt_query = appt_query.eq("patient_id", patient_id)
-        
-        appt_res = appt_query.order("appointment_date", desc=False).limit(1).execute()
-        next_appt = {"date": "No upcoming", "doctor": "Book now"}
-        if appt_res.data:
+        appt_res = None
+        for order_col in ("scheduled_at", "appointment_date", "created_at"):
+            try:
+                appt_query = (
+                    supabase.table("appointments")
+                    .select("*, doctors(name)")
+                    .eq("status", "scheduled")
+                )
+                if patient_id:
+                    appt_query = appt_query.eq("patient_id", patient_id)
+                appt_res = appt_query.order(order_col, desc=False).limit(1).execute()
+                break
+            except Exception as e:
+                msg = str(e).lower()
+                if order_col in msg and ("column" in msg or "schema cache" in msg or "42703" in msg):
+                    continue
+                raise
+
+        if appt_res and appt_res.data:
             record = appt_res.data[0]
-            doc_name = record.get("doctors", {}).get("name", "Unknown Doctor") if record.get("doctors") else "Unknown Doctor"
-            next_appt = {"date": record.get("appointment_date", "N/A"), "doctor": doc_name}
+            doc_info = record.get("doctors")
+            if isinstance(doc_info, list):
+                doc_name = doc_info[0].get("name", "Unknown Doctor") if doc_info else "Unknown Doctor"
+            elif isinstance(doc_info, dict):
+                doc_name = doc_info.get("name", "Unknown Doctor")
+            else:
+                doc_name = "Unknown Doctor"
 
-        vitals_query = supabase.table("patient_vitals").select("*")
+            appt_date = record.get("scheduled_at") or record.get("appointment_date") or "N/A"
+            next_appt = {"date": str(appt_date), "doctor": doc_name}
+    except Exception as e:
+        if SENTRY_DSN:
+            sentry_sdk.capture_exception(e)
+
+    # 2. Vitals / Biometrics (prefers patient_biometrics.recorded_at, falls back to patient_vitals)
+    try:
         if patient_id:
-            vitals_query = vitals_query.eq("patient_id", patient_id)
-            
-        vitals_res = vitals_query.order("created_at", desc=True).limit(1).execute()
-        vitals_data = {"bmi": "N/A", "status": "Needs Update"}
-        if vitals_res.data:
-            v = vitals_res.data[0]
-            vitals_data = {"bmi": str(v.get("bmi", "N/A")), "status": v.get("status", "Recorded")}
+            bio_res = (
+                supabase.table("patient_biometrics")
+                .select("bmi, bmi_category, recorded_at")
+                .eq("patient_id", patient_id)
+                .order("recorded_at", desc=True)
+                .limit(1)
+                .execute()
+            )
+            if bio_res.data:
+                b = bio_res.data[0]
+                bmi_val = b.get("bmi")
+                vitals_data = {
+                    "bmi": str(bmi_val) if bmi_val is not None else "N/A",
+                    "status": b.get("bmi_category") or "Recorded",
+                }
+            else:
+                vitals_res = (
+                    supabase.table("patient_vitals")
+                    .select("*")
+                    .eq("patient_id", patient_id)
+                    .order("recorded_at", desc=True)
+                    .limit(1)
+                    .execute()
+                )
+                if vitals_res.data:
+                    v = vitals_res.data[0]
+                    bmi_val = v.get("bmi")
+                    vitals_data = {
+                        "bmi": str(bmi_val) if bmi_val is not None else "N/A",
+                        "status": v.get("status") or v.get("stress_level") or "Recorded",
+                    }
+    except Exception as e:
+        if SENTRY_DSN:
+            sentry_sdk.capture_exception(e)
 
+    # 3. Latest Lab Report (uses lab_reports if migrated; safely falls back to medical_records)
+    try:
+        rep_res = None
         reports_query = supabase.table("lab_reports").select("*")
         if patient_id:
             reports_query = reports_query.eq("patient_id", patient_id)
-            
-        reports_res = reports_query.order("created_at", desc=True).limit(1).execute()
-        latest_report = {"title": "No Reports", "date": "N/A", "status": "Unknown"}
-        if reports_res.data:
-            r = reports_res.data[0]
-            latest_report = {"title": r.get("title", "Report"), "date": r.get("report_date", "N/A"), "status": r.get("status", "Pending")}
-
-        return {
-            "nextAppointment": next_appt,
-            "vitals": vitals_data,
-            "latestReport": latest_report,
-            "healthScore": {"label": "Active", "value": 85} 
-        }
-
+        try:
+            rep_res = reports_query.order("created_at", desc=True).limit(1).execute()
+            if rep_res.data:
+                r = rep_res.data[0]
+                latest_report = {
+                    "title": r.get("title") or "Report",
+                    "date": r.get("report_date") or "N/A",
+                    "status": r.get("status") or "Pending",
+                }
+        except Exception:
+            if patient_id:
+                prof_res = (
+                    supabase.table("profiles")
+                    .select("email")
+                    .eq("id", patient_id)
+                    .limit(1)
+                    .execute()
+                )
+                patient_email = prof_res.data[0].get("email") if prof_res.data else None
+                if patient_email:
+                    med_res = (
+                        supabase.table("medical_records")
+                        .select("title, date, record_type")
+                        .eq("patient_email", patient_email)
+                        .order("created_at", desc=True)
+                        .limit(1)
+                        .execute()
+                    )
+                    if med_res.data:
+                        m = med_res.data[0]
+                        latest_report = {
+                            "title": m.get("title") or "Report",
+                            "date": m.get("date") or "N/A",
+                            "status": m.get("record_type") or "Recorded",
+                        }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to fetch live dashboard: {str(e)}")
+        if SENTRY_DSN:
+            sentry_sdk.capture_exception(e)
+
+    return {
+        "nextAppointment": next_appt,
+        "vitals": vitals_data,
+        "latestReport": latest_report,
+        "healthScore": {"label": "Active", "value": 85},
+    }
 
 # ==========================================
 # --- MOBILE APP NOTIFICATIONS (REAL DB) ---
