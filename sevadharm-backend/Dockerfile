@@ -3,8 +3,10 @@ FROM python:3.10-slim
 
 # Install Tesseract OCR system packages
 RUN apt-get update && \
-    apt-get install -y tesseract-ocr && \
+    apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng && \
     rm -rf /var/lib/apt/lists/*
+
+ENV OMP_THREAD_LIMIT=1
 
 # Set the working directory inside the container
 WORKDIR /app
