@@ -50,17 +50,23 @@ def test_symptom_analysis_response_rejects_medications_and_inconsistent_urgency(
 def test_symptom_analysis_retries_transient_gemini_errors(monkeypatch):
     calls = []
 
-    class RetryModel:
-        async def generate_content_async(self, prompt, generation_config):
-            calls.append((prompt, generation_config))
+    class RetryModels:
+        async def generate_content(self, model, contents, config):
+            calls.append((model, contents, config))
             if len(calls) < 3:
                 raise RuntimeError("503 UNAVAILABLE")
             return "generated"
 
+    class RetryClient:
+        class Aio:
+            models = RetryModels()
+
+        aio = Aio()
+
     async def no_wait(_):
         return None
 
-    monkeypatch.setattr(main.genai, "GenerativeModel", lambda _: RetryModel())
+    monkeypatch.setattr(main, "_get_gemini_client", RetryClient)
     monkeypatch.setattr(main.asyncio, "sleep", no_wait)
 
     result = asyncio.run(main._generate_symptom_analysis("test-model", "symptoms"))
