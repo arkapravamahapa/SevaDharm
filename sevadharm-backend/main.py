@@ -5,11 +5,13 @@ import asyncio
 import math
 import random
 import re
+import traceback
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal, Optional
 import httpx
 import sentry_sdk
-import google.generativeai as genai
+from google import genai
+from google.genai import types
 from fastapi import FastAPI, HTTPException, Depends, File, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -50,10 +52,13 @@ if SENTRY_DSN:
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
 DAILY_API_KEY = os.getenv("DAILY_API_KEY")
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+GEMINI_API_KEY = api_key
 
-if GEMINI_API_KEY:
-    genai.configure(api_key=GEMINI_API_KEY)
+
+def _get_gemini_client():
+    api_key = GEMINI_API_KEY
+    return genai.Client(api_key=api_key)
 
 # Set to True to put the backend under maintenance mode
 MAINTENANCE_MODE = os.getenv("MAINTENANCE_MODE", "false").strip().lower() == "true"
@@ -534,12 +539,29 @@ async def chat_with_seva_ai(request: Request, body: ChatMessage):
     if not GEMINI_API_KEY:
         raise HTTPException(status_code=500, detail="Gemini API Key missing on server.")
     try:
-        model = genai.GenerativeModel("gemini-1.5-flash") 
         prompt = f"You are Seva AI, an empathetic Indian healthcare assistant. The patient says: '{body.message}'. Provide a concise, helpful response, and advise them to consult a doctor for severe symptoms."
-        
-        response = model.generate_content(prompt)
+        client = _get_gemini_client()
+        try:
+            response = await client.aio.models.generate_content(
+                model="gemini-3.5-flash-lite",
+                contents=prompt,
+            )
+        except Exception as primary_error:
+            fallback_model = (os.getenv("GEMINI_FALLBACK_MODEL") or "").strip()
+            if (
+                not _is_transient_gemini_error(primary_error)
+                or not fallback_model
+                or fallback_model == "gemini-3.5-flash-lite"
+            ):
+                raise
+            response = await client.aio.models.generate_content(
+                model=fallback_model,
+                contents=prompt,
+            )
         return {"reply": response.text}
     except Exception as e:
+        print("AI ROUTE ERROR:", repr(e), flush=True)
+        traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
 # ==========================================
@@ -592,15 +614,16 @@ def _is_transient_gemini_error(error: Exception) -> bool:
 
 
 async def _generate_symptom_analysis(model_name: str, prompt: str):
-    model = genai.GenerativeModel(model_name)
+    client = _get_gemini_client()
     for attempt in range(3):
         try:
-            return await model.generate_content_async(
-                prompt,
-                generation_config={
-                    "response_mime_type": "application/json",
-                    "temperature": 0.2,
-                },
+            return await client.aio.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    temperature=0.2,
+                ),
             )
         except Exception as e:
             if not _is_transient_gemini_error(e) or attempt == 2:
@@ -633,13 +656,13 @@ Patient symptoms: {symptoms_text.strip()}
 """
     try:
         try:
-            response = await _generate_symptom_analysis("gemini-1.5-flash", prompt)
+            response = await _generate_symptom_analysis("gemini-3.5-flash-lite", prompt)
         except Exception as primary_error:
             fallback_model = (os.getenv("GEMINI_FALLBACK_MODEL") or "").strip()
             if (
                 not _is_transient_gemini_error(primary_error)
                 or not fallback_model
-                or fallback_model == "gemini-1.5-flash"
+                or fallback_model == "gemini-3.5-flash-lite"
             ):
                 raise
             response = await _generate_symptom_analysis(fallback_model, prompt)
@@ -651,6 +674,8 @@ Patient symptoms: {symptoms_text.strip()}
     except HTTPException:
         raise
     except Exception as e:
+        print("AI ROUTE ERROR:", repr(e), flush=True)
+        traceback.print_exc()
         response_status = 503 if _is_transient_gemini_error(e) else 500
         raise HTTPException(
             status_code=response_status,

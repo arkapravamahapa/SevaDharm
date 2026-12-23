@@ -5,6 +5,7 @@ python-dotenv
 pytesseract
 Pillow
 pydantic
+google-genai
 google-generativeai
 sentry-sdk
 slowapi
