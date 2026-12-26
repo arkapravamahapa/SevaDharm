@@ -1,28 +1,19 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import React, { useMemo, useState } from 'react';
 import {
-  AlertTriangle,
-  Calendar,
-  CalendarDays,
-  CalendarPlus,
-  CheckCircle2,
+  Bell,
+  Calendar as CalIcon,
+  Check,
   Clock,
+  Eye,
   FileText,
-  History,
-  Home,
   LogOut,
-  Plus,
-  RefreshCw,
-  Sparkles,
-  Trash2,
-  User,
-  UserX,
-  Video,
+  Menu,
+  Moon,
+  Send,
+  Sun,
   X,
 } from 'lucide-react';
-import '../portal.css';
-import { supabase } from '../supabase';
-import { API_BASE_URL } from '../config';
+import '../styles/doctor-portal.css';
 
 interface DoctorDashboardProps {
   currentUser?: any;
@@ -31,998 +22,1690 @@ interface DoctorDashboardProps {
   onNavigatePatient?: () => void;
 }
 
-interface DoctorProfile {
+type DocTab = 'dash' | 'requests' | 'calendar' | 'appts' | 'reports' | 'chambers' | 'profile';
+type ReportStatus = 'requested' | 'uploaded' | 'reviewed';
+
+interface ChamberRequest {
   id: string;
-  userId?: string;
-  full_name: string;
-  email?: string;
-  specialty?: string;
-  avatar_url?: string;
-  profilePic?: string;
+  ph: string;
+  addr: string;
+  owner: string;
+  phMob: string;
+  reg: string;
+  days: string[];
+  t1: string;
+  t2: string;
+  slot: number;
+  fee: number;
+  mode: 'In-pharmacy chamber' | 'Video';
+  months: number;
+  status: 'pending' | 'approved' | 'declined' | 'ended';
+  approvedMonths?: number;
+  kind: 'new' | 'renewal';
+  atLabel: string;
+  validFrom?: string;
+  validUntil?: string;
+  daysLeft?: number;
+  note?: string;
+  declineReason?: string;
 }
 
-interface AvailabilitySlot {
+interface AppointmentItem {
   id: string;
-  doctor_id: string;
-  slot_date: string;
+  reqId: string;
+  dateOffset: number; // 0 = today
+  dateLabel: string;
   time: string;
-  type: 'online' | 'offline';
-  isBooked?: boolean;
+  patientName: string;
+  age: number;
+  gender: 'M' | 'F';
+  visitType: 'New' | 'Follow-up';
+  reason: string;
+  via: string;
+  chamber: string;
+  status: 'Booked' | 'Completed' | 'No-show';
+  reportStatus?: ReportStatus;
+  reportItems?: string[];
+  reportNote?: string;
 }
 
-interface ConsultationSession {
-  id: string;
-  doctor_id: string;
-  patient_id?: string;
-  patient_name: string;
-  scheduled_at: string;
-  appointment_type?: string;
-  status: string;
-  notes?: string;
-  diagnosis?: string;
+const ASSETS = '/portal-assets/SevaDharam-images';
+
+const CH_COLORS: Record<string, string> = {
+  'ABC Medical Store': '#E0510F',
+  'Green Cross Pharmacy': '#2A9615',
+  'Care & Cure Medicos': '#7B4FB8',
+  'Lifeline Pharmacy': '#1F6FB2',
+  'SevaDharam Video Consult': '#B7791F',
+};
+
+const AV_GRADS = [
+  'linear-gradient(135deg,#2A9615,#5BBF3E)',
+  'linear-gradient(135deg,#B7791F,#E0A43A)',
+  'linear-gradient(135deg,#E11D48,#FB7185)',
+  'linear-gradient(135deg,#1F6FB2,#59B4F0)',
+  'linear-gradient(135deg,#7B4FB8,#B592F0)',
+];
+
+function chColor(ph: string): string {
+  return CH_COLORS[ph] || '#E0510F';
 }
 
-function formatDateISO(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+function initials(name: string): string {
+  return name
+    .replace(/^Dr\.?\s*/i, '')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => w[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
 }
 
-function formatDateDisplay(isoOrDate: string | Date): string {
-  const d = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
-  if (Number.isNaN(d.getTime())) return String(isoOrDate);
-  return d.toLocaleDateString('en-IN', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
+function avGrad(name: string): string {
+  const sum = [...name].reduce((acc, c) => acc + c.charCodeAt(0), 0);
+  return AV_GRADS[sum % AV_GRADS.length];
+}
+
+function to12h(hhmm: string): string {
+  const [hStr, mStr] = hhmm.split(':');
+  const h = Number(hStr);
+  const ap = h >= 12 ? 'PM' : 'AM';
+  const hr = h % 12 || 12;
+  return `${hr}:${mStr} ${ap}`;
+}
+
+function toMin(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number);
+  return h * 60 + m;
+}
+
+function formatDate(d: Date): string {
+  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function addMonthsLabel(base: Date, months: number): string {
+  const d = new Date(base);
+  d.setMonth(d.getMonth() + months);
+  return formatDate(d);
+}
+
+function Disc({ src, delay = '0s', alt = '' }: { src: string; delay?: string; alt?: string }) {
+  return (
+    <span className="g3" style={{ animationDelay: delay }}>
+      <img className="i3d" src={src} alt={alt} />
+      <i className="gl3" />
+    </span>
+  );
+}
+
+const INITIAL_REQUESTS: ChamberRequest[] = [
+  {
+    id: 'REQ-ABC-1',
+    ph: 'ABC Medical Store',
+    addr: 'DN-12, Sector V, Salt Lake, Kolkata',
+    owner: 'Anil Banerjee',
+    phMob: '+91 98765 43210',
+    reg: 'WB/KOL/20B-1123',
+    days: ['Mon', 'Thu'],
+    t1: '11:00',
+    t2: '16:00',
+    slot: 15,
+    fee: 800,
+    mode: 'In-pharmacy chamber',
+    months: 6,
+    status: 'pending',
+    kind: 'new',
+    atLabel: '2 h ago',
+    note: 'We have a private consultation room with an ECG machine. Many of our regular customers are heart patients.',
+  },
+  {
+    id: 'REQ-GC-1',
+    ph: 'Green Cross Pharmacy',
+    addr: 'VIP Road, Baguiati, Kolkata',
+    owner: 'Ritu Saha',
+    phMob: '+91 98301 22410',
+    reg: 'WB/NKP/20B-3381',
+    days: ['Wed'],
+    t1: '10:00',
+    t2: '13:00',
+    slot: 15,
+    fee: 700,
+    mode: 'In-pharmacy chamber',
+    months: 3,
+    status: 'pending',
+    kind: 'new',
+    atLabel: '25 Dec 2026',
+  },
+  {
+    id: 'REQ-CC-2',
+    ph: 'Care & Cure Medicos',
+    addr: 'Nagerbazar, Dum Dum, Kolkata',
+    owner: 'Tapas Roy',
+    phMob: '+91 98300 44004',
+    reg: 'WB/NKP/20B-2207',
+    days: ['Sat'],
+    t1: '10:00',
+    t2: '13:00',
+    slot: 20,
+    fee: 800,
+    mode: 'In-pharmacy chamber',
+    months: 6,
+    status: 'pending',
+    kind: 'renewal',
+    atLabel: '24 Dec 2026',
+    note: 'Your current approval ends soon. Patients keep asking for your Saturday slots.',
+  },
+  {
+    id: 'REQ-LF-1',
+    ph: 'Lifeline Pharmacy',
+    addr: 'Action Area I, New Town, Kolkata',
+    owner: 'Subrata Paul',
+    phMob: '+91 98300 11001',
+    reg: 'WB/NKP/20B-1907',
+    days: ['Tue', 'Fri'],
+    t1: '17:00',
+    t2: '20:00',
+    slot: 15,
+    fee: 900,
+    mode: 'In-pharmacy chamber',
+    months: 6,
+    approvedMonths: 3,
+    status: 'approved',
+    kind: 'new',
+    atLabel: '16 Nov 2026',
+    validFrom: '18 Nov 2026',
+    validUntil: '18 Feb 2027',
+    daysLeft: 54,
+  },
+  {
+    id: 'REQ-CC-1',
+    ph: 'Care & Cure Medicos',
+    addr: 'Nagerbazar, Dum Dum, Kolkata',
+    owner: 'Tapas Roy',
+    phMob: '+91 98300 44004',
+    reg: 'WB/NKP/20B-2207',
+    days: ['Sat'],
+    t1: '10:00',
+    t2: '13:00',
+    slot: 20,
+    fee: 800,
+    mode: 'In-pharmacy chamber',
+    months: 6,
+    approvedMonths: 6,
+    status: 'approved',
+    kind: 'new',
+    atLabel: '07 Jul 2026',
+    validFrom: '09 Jul 2026',
+    validUntil: '07 Jan 2027',
+    daysLeft: 12,
+  },
+  {
+    id: 'REQ-SV-1',
+    ph: 'SevaDharam Video Consult',
+    addr: 'Online · SevaDharam patient app',
+    owner: 'SevaDharam',
+    phMob: '—',
+    reg: '—',
+    days: ['Wed'],
+    t1: '19:00',
+    t2: '21:00',
+    slot: 15,
+    fee: 600,
+    mode: 'Video',
+    months: 6,
+    approvedMonths: 6,
+    status: 'approved',
+    kind: 'new',
+    atLabel: '25 Nov 2026',
+    validFrom: '26 Nov 2026',
+    validUntil: '26 May 2027',
+    daysLeft: 151,
+  },
+];
+
+const INITIAL_APPTS: AppointmentItem[] = [
+  {
+    id: 'BK1',
+    reqId: 'REQ-CC-1',
+    dateOffset: 0,
+    dateLabel: '26 Dec 2026',
+    time: '10:00 AM',
+    patientName: 'Priyanka Saha',
+    age: 60,
+    gender: 'F',
+    visitType: 'Follow-up',
+    reason: 'Post-angioplasty review',
+    via: 'Care & Cure Medicos',
+    chamber: 'Care & Cure Medicos',
+    status: 'Booked',
+    reportStatus: 'uploaded',
+    reportItems: ['Previous prescriptions', 'ECG'],
+  },
+  {
+    id: 'BK2',
+    reqId: 'REQ-CC-1',
+    dateOffset: 0,
+    dateLabel: '26 Dec 2026',
+    time: '10:20 AM',
+    patientName: 'Vikram Mondal',
+    age: 51,
+    gender: 'M',
+    visitType: 'New',
+    reason: 'Breathless on walking',
+    via: 'Care & Cure Medicos',
+    chamber: 'Care & Cure Medicos',
+    status: 'Booked',
+  },
+  {
+    id: 'BK3',
+    reqId: 'REQ-CC-1',
+    dateOffset: 0,
+    dateLabel: '26 Dec 2026',
+    time: '10:40 AM',
+    patientName: 'Arun Mondal',
+    age: 61,
+    gender: 'M',
+    visitType: 'Follow-up',
+    reason: 'Breathless on walking',
+    via: 'Care & Cure Medicos',
+    chamber: 'Care & Cure Medicos',
+    status: 'Booked',
+  },
+  {
+    id: 'BK4',
+    reqId: 'REQ-CC-1',
+    dateOffset: 0,
+    dateLabel: '26 Dec 2026',
+    time: '11:00 AM',
+    patientName: 'Sourav Ghosh',
+    age: 53,
+    gender: 'M',
+    visitType: 'Follow-up',
+    reason: 'Cholesterol follow-up',
+    via: 'Care & Cure Medicos',
+    chamber: 'Care & Cure Medicos',
+    status: 'Booked',
+  },
+  {
+    id: 'BK5',
+    reqId: 'REQ-CC-1',
+    dateOffset: 0,
+    dateLabel: '26 Dec 2026',
+    time: '12:00 PM',
+    patientName: 'Debashis Banerjee',
+    age: 58,
+    gender: 'M',
+    visitType: 'Follow-up',
+    reason: 'Abnormal ECG review',
+    via: 'Care & Cure Medicos',
+    chamber: 'Care & Cure Medicos',
+    status: 'Booked',
+    reportStatus: 'uploaded',
+    reportItems: ['Previous prescriptions', 'ECG'],
+  },
+  {
+    id: 'BK6',
+    reqId: 'REQ-CC-1',
+    dateOffset: 0,
+    dateLabel: '26 Dec 2026',
+    time: '12:20 PM',
+    patientName: 'Gopal Biswas',
+    age: 64,
+    gender: 'M',
+    visitType: 'New',
+    reason: 'BP follow-up',
+    via: 'Care & Cure Medicos',
+    chamber: 'Care & Cure Medicos',
+    status: 'Booked',
+    reportStatus: 'uploaded',
+    reportItems: ['HbA1c / blood sugar', 'Kidney function test'],
+  },
+  {
+    id: 'BK7',
+    reqId: 'REQ-LF-1',
+    dateOffset: 3,
+    dateLabel: '29 Dec 2026',
+    time: '5:30 PM',
+    patientName: 'Subhash Ghosh',
+    age: 56,
+    gender: 'M',
+    visitType: 'Follow-up',
+    reason: 'Chest pain on exertion',
+    via: 'Lifeline Pharmacy',
+    chamber: 'Lifeline Pharmacy',
+    status: 'Booked',
+    reportStatus: 'uploaded',
+    reportItems: ['Previous prescriptions', 'ECG'],
+  },
+  {
+    id: 'BK8',
+    reqId: 'REQ-SV-1',
+    dateOffset: 4,
+    dateLabel: '30 Dec 2026',
+    time: '7:15 PM',
+    patientName: 'Moumita Sen',
+    age: 42,
+    gender: 'F',
+    visitType: 'New',
+    reason: 'Palpitations',
+    via: 'SevaDharam app',
+    chamber: 'SevaDharam Video Consult',
+    status: 'Booked',
+    reportStatus: 'requested',
+    reportItems: ['ECG', 'Lipid profile'],
+  },
+];
+
+const REPORT_OPTIONS = [
+  'Previous prescriptions',
+  'ECG',
+  'Lipid profile',
+  'Echo report',
+  'HbA1c / blood sugar',
+  'Kidney function test',
+  'Chest X-ray',
+  'Discharge summary',
+];
+
+export default function DoctorDashboard({ currentUser, onLogout }: DoctorDashboardProps) {
+  const [tab, setTab] = useState<DocTab>('dash');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    const attr = document.documentElement.getAttribute('data-theme');
+    return attr === 'dark' ? 'dark' : 'dark';
   });
-}
 
-function formatTimeDisplay(isoOrDate: string | Date): string {
-  const d = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
-  if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleTimeString('en-IN', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-export default function DoctorDashboard({
-  currentUser,
-  onLogout,
-  onNavigateHome,
-  onNavigatePatient,
-}: DoctorDashboardProps) {
-  const [doctor, setDoctor] = useState<DoctorProfile | null>(null);
-  const [appointments, setAppointments] = useState<ConsultationSession[]>([]);
-  const [slots, setSlots] = useState<AvailabilitySlot[]>([]);
-  const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
-  const [newSlotType, setNewSlotType] = useState<'online' | 'offline'>('online');
-  const [newTimeInput, setNewTimeInput] = useState<string>('10:00');
-  const [refreshing, setRefreshing] = useState<boolean>(false);
-  const [notificationBanner, setNotificationBanner] = useState<string | null>(null);
-
-  const [postponeSession, setPostponeSession] = useState<ConsultationSession | null>(null);
-  const [postponeDate, setPostponeDate] = useState<string>('');
-  const [postponeTime, setPostponeTime] = useState<string>('');
-  const [selectedSession, setSelectedSession] = useState<ConsultationSession | null>(null);
-
-  const selectedDateStr = useMemo(() => formatDateISO(selectedDate), [selectedDate]);
-
-  const next30Days = useMemo(() => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    return Array.from({ length: 30 }, (_, i) => {
-      const d = new Date(today);
-      d.setDate(today.getDate() + i);
-      return d;
-    });
+  // Sync dark mode on mount so it matches the screenshot by default if unset
+  React.useEffect(() => {
+    if (!document.documentElement.getAttribute('data-theme')) {
+      document.documentElement.setAttribute('data-theme', 'dark');
+    }
   }, []);
 
-  const fetchDashboardData = useCallback(async () => {
-    setRefreshing(true);
-    try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
+  const toggleTheme = () => {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    document.documentElement.setAttribute('data-theme', next);
+  };
 
-      const authUser = currentUser || session?.user;
-      if (!authUser) {
-        setDoctor(null);
-        setAppointments([]);
-        setSlots([]);
-        return;
-      }
+  const [requests, setRequests] = useState<ChamberRequest[]>(INITIAL_REQUESTS);
+  const [reqMonths, setReqMonths] = useState<Record<string, number>>({});
+  const [appts, setAppts] = useState<AppointmentItem[]>(INITIAL_APPTS);
+  const [aptFilter, setAptFilter] = useState<'today' | 'up' | 'past'>('today');
+  const [chamberFilter, setChamberFilter] = useState('');
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [reportModalId, setReportModalId] = useState<string | null>(null);
+  const [askModalId, setAskModalId] = useState<string | null>(null);
+  const [askSelection, setAskSelection] = useState<string[]>(['Previous prescriptions', 'ECG']);
+  const [reviewNote, setReviewNote] = useState('');
 
-      let doctorRecord: DoctorProfile | null = null;
-      if (authUser.email) {
-        const { data: byEmail } = await supabase
-          .from('doctors')
-          .select('*')
-          .eq('email', authUser.email.toLowerCase())
-          .maybeSingle();
-        doctorRecord = byEmail as DoctorProfile | null;
-      }
+  const [profile, setProfile] = useState({
+    name: currentUser?.name || 'Dr. Aarav Sharma',
+    spec: currentUser?.specialty || 'Cardiologist',
+    qual: currentUser?.qualification || 'MBBS, MD (Medicine), DM (Cardiology)',
+    reg: 'WBMC 64218',
+    mob: currentUser?.mobile || '98765 43211',
+    email: currentUser?.email || 'doctor@sevadharm.demo',
+    fee: String(currentUser?.fee || 800),
+  });
 
-      if (!doctorRecord && authUser.id) {
-        const { data: byId } = await supabase
-          .from('doctors')
-          .select('*')
-          .eq('id', authUser.id)
-          .maybeSingle();
-        doctorRecord = byId as DoctorProfile | null;
-      }
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    window.setTimeout(() => setToastMsg(null), 2600);
+  };
 
-      const resolvedDoctor: DoctorProfile = doctorRecord || {
-        id: authUser.id,
-        userId: authUser.id,
-        full_name:
-          authUser.user_metadata?.full_name ||
-          authUser.name ||
-          authUser.email ||
-          'Verified Doctor',
-        email: authUser.email,
-        specialty: authUser.user_metadata?.specialty || 'Clinical Practitioner',
-        avatar_url: authUser.user_metadata?.avatar_url || authUser.profilePic,
-      };
-      setDoctor(resolvedDoctor);
-
-      const doctorFilterId = doctorRecord?.id || authUser.id;
-
-      const { data: apptsData, error: apptsError } = await supabase
-        .from('appointments')
-        .select('*')
-        .eq('doctor_id', doctorFilterId)
-        .order('scheduled_at', { ascending: true });
-
-      if (apptsError) throw apptsError;
-
-      const normalizedAppts: ConsultationSession[] = (apptsData || []).map((row: any) => ({
-        id: row.id,
-        doctor_id: row.doctor_id,
-        patient_id: row.patient_id,
-        patient_name: row.patient_name || 'Patient',
-        scheduled_at: row.scheduled_at,
-        appointment_type: row.appointment_type || 'online',
-        status: row.status || 'scheduled',
-        notes: row.notes,
-        diagnosis: row.diagnosis,
-      }));
-      setAppointments(normalizedAppts);
-
-      const { data: slotsData, error: slotsError } = await supabase
-        .from('doctor_slots')
-        .select('*')
-        .eq('doctor_id', doctorFilterId)
-        .order('time', { ascending: true });
-
-      if (!slotsError && slotsData) {
-        setSlots(slotsData as AvailabilitySlot[]);
-      } else {
-        setSlots([]);
-      }
-    } catch (err: any) {
-      setNotificationBanner(err?.message || 'Unable to load clinical dashboard data.');
-    } finally {
-      setRefreshing(false);
-    }
-  }, [currentUser]);
-
-  useEffect(() => {
-    fetchDashboardData();
-  }, [fetchDashboardData]);
-
-  useEffect(() => {
-    if (!postponeSession) return;
-    const d = new Date(postponeSession.scheduled_at);
-    if (!Number.isNaN(d.getTime())) {
-      setPostponeDate(formatDateISO(d));
-      const hh = String(d.getHours()).padStart(2, '0');
-      const mm = String(d.getMinutes()).padStart(2, '0');
-      setPostponeTime(`${hh}:${mm}`);
-    }
-  }, [postponeSession]);
-
-  const currentDaySlots = useMemo(
-    () => slots.filter((s) => s.slot_date === selectedDateStr),
-    [slots, selectedDateStr]
+  const pendingReqs = useMemo(() => requests.filter((r) => r.status === 'pending'), [requests]);
+  const activeChambers = useMemo(() => requests.filter((r) => r.status === 'approved'), [requests]);
+  const endingSoon = useMemo(
+    () => activeChambers.filter((c) => (c.daysLeft ?? 99) <= 30),
+    [activeChambers]
+  );
+  const todayAppts = useMemo(
+    () => appts.filter((a) => a.dateOffset === 0 && a.status === 'Booked'),
+    [appts]
+  );
+  const reportsToReview = useMemo(
+    () => appts.filter((a) => a.reportStatus === 'uploaded'),
+    [appts]
   );
 
-  const liveSessions = useMemo(
-    () => appointments.filter((a) => a.status === 'live' || a.status === 'in_progress'),
-    [appointments]
-  );
+  const todayDate = useMemo(() => new Date(), []);
+  const greeting =
+    todayDate.getHours() < 12
+      ? 'Good morning'
+      : todayDate.getHours() < 17
+        ? 'Good afternoon'
+        : 'Good evening';
 
-  const upcomingSessions = useMemo(
-    () =>
-      appointments.filter((a) =>
-        ['scheduled', 'confirmed', 'upcoming', 'rescheduled'].includes((a.status || '').toLowerCase())
-      ),
-    [appointments]
-  );
-
-  const previousSessions = useMemo(
-    () =>
-      appointments.filter((a) =>
-        ['completed', 'cancelled', 'no_show'].includes((a.status || '').toLowerCase())
-      ),
-    [appointments]
-  );
-
-  const handleAddSlot = async () => {
-    if (!newTimeInput || !doctor?.id) return;
-    const { data, error } = await supabase
-      .from('doctor_slots')
-      .insert({
-        doctor_id: doctor.id,
-        slot_date: selectedDateStr,
-        time: newTimeInput,
-        type: newSlotType,
-        isBooked: false,
-      })
-      .select()
-      .single();
-
-    if (error) {
-      setNotificationBanner(`Could not add slot: ${error.message}`);
-      return;
-    }
-
-    if (data) {
-      setSlots((prev) => [...prev, data as AvailabilitySlot]);
-      setNotificationBanner(`Added ${newSlotType} slot at ${newTimeInput} on ${formatDateDisplay(selectedDate)}.`);
-    }
+  const handleApprove = (id: string) => {
+    const req = requests.find((r) => r.id === id);
+    if (!req) return;
+    const months = reqMonths[id] || req.months || 6;
+    setRequests((prev) =>
+      prev.map((r) =>
+        r.id === id
+          ? {
+              ...r,
+              status: 'approved',
+              approvedMonths: months,
+              validFrom: formatDate(todayDate),
+              validUntil: addMonthsLabel(todayDate, months),
+              daysLeft: months * 30,
+            }
+          : r
+      )
+    );
+    showToast(`${req.ph} approved for ${months} month${months > 1 ? 's' : ''}`);
   };
 
-  const handleDeleteSlot = async (slotId: string) => {
-    const { error } = await supabase.from('doctor_slots').delete().eq('id', slotId);
-    if (error) {
-      setNotificationBanner(`Could not remove slot: ${error.message}`);
-      return;
-    }
-    setSlots((prev) => prev.filter((s) => s.id !== slotId));
+  const handleDecline = (id: string) => {
+    const req = requests.find((r) => r.id === id);
+    if (!req) return;
+    setRequests((prev) =>
+      prev.map((r) =>
+        r.id === id ? { ...r, status: 'declined', declineReason: 'Schedule conflict' } : r
+      )
+    );
+    showToast(`Declined request from ${req.ph}`);
   };
 
-  const handleSyncGoogleCalendar = async () => {
-    setRefreshing(true);
-    await fetchDashboardData();
-    setNotificationBanner('30-day availability roster refreshed from database.');
+  const handleEndChamber = (id: string) => {
+    const req = requests.find((r) => r.id === id);
+    if (!req) return;
+    setRequests((prev) => prev.map((r) => (r.id === id ? { ...r, status: 'ended' } : r)));
+    showToast(`Approval ended for ${req.ph}`);
   };
 
-  const handleStartConsultation = async (session: ConsultationSession) => {
-    try {
-      await supabase
-        .from('appointments')
-        .update({ status: 'live' })
-        .eq('id', session.id);
-
-      const {
-        data: { session: authSession },
-      } = await supabase.auth.getSession();
-
-      if (authSession?.access_token && session.patient_id) {
-        const res = await fetch(`${API_BASE_URL}/api/consultations/create-room`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${authSession.access_token}`,
-          },
-          body: JSON.stringify({
-            appointment_id: session.id,
-            doctor_id: session.doctor_id,
-            patient_id: session.patient_id,
-          }),
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          if (data?.room_url) {
-            window.open(data.room_url, '_blank', 'noopener,noreferrer');
-          }
-        }
-      }
-
-      await fetchDashboardData();
-      setNotificationBanner(`Consultation started with ${session.patient_name}.`);
-    } catch (err: any) {
-      setNotificationBanner(err?.message || 'Failed to start consultation.');
-    }
+  const handleSendReportRequest = () => {
+    if (!askModalId || askSelection.length === 0) return;
+    setAppts((prev) =>
+      prev.map((a) =>
+        a.id === askModalId
+          ? { ...a, reportStatus: 'requested', reportItems: [...askSelection] }
+          : a
+      )
+    );
+    setAskModalId(null);
+    showToast('Report request sent to patient and pharmacy');
   };
 
-  const handleDoctorCancel = async (session: ConsultationSession) => {
-    const { error } = await supabase
-      .from('appointments')
-      .update({ status: 'cancelled' })
-      .eq('id', session.id);
-
-    if (error) {
-      setNotificationBanner(`Cancel failed: ${error.message}`);
-      return;
-    }
-    await fetchDashboardData();
-    setNotificationBanner(`Appointment with ${session.patient_name} cancelled.`);
+  const handleMarkReviewed = () => {
+    if (!reportModalId) return;
+    setAppts((prev) =>
+      prev.map((a) =>
+        a.id === reportModalId ? { ...a, reportStatus: 'reviewed', reportNote: reviewNote } : a
+      )
+    );
+    setReportModalId(null);
+    setReviewNote('');
+    showToast('Reports marked as reviewed');
   };
 
-  const handlePatientNoShow = async (session: ConsultationSession) => {
-    const { error } = await supabase
-      .from('appointments')
-      .update({ status: 'no_show' })
-      .eq('id', session.id);
+  const navGroups: { title: string; items: { id: DocTab; label: string; icon: string; badge?: number; amber?: boolean }[] }[] = [
+    {
+      title: 'OVERVIEW',
+      items: [{ id: 'dash', label: 'Dashboard', icon: `${ASSETS}/icons-new/grid.png` }],
+    },
+    {
+      title: 'PRACTICE',
+      items: [
+        { id: 'requests', label: 'Approval requests', icon: `${ASSETS}/icons-new/alarm.png`, badge: pendingReqs.length },
+        { id: 'calendar', label: 'My calendar', icon: `${ASSETS}/icons-new/calendar.png` },
+        { id: 'appts', label: 'Appointments', icon: `${ASSETS}/icons-new/users.png` },
+        { id: 'reports', label: 'Patient reports', icon: `${ASSETS}/icons-original/3d_report.png`, badge: reportsToReview.length, amber: true },
+      ],
+    },
+    {
+      title: 'ACCOUNT',
+      items: [
+        { id: 'chambers', label: 'My chambers', icon: `${ASSETS}/icons-new/store.png` },
+        { id: 'profile', label: 'Profile', icon: `${ASSETS}/icons-original/icon_3d_doctor.png` },
+      ],
+    },
+  ];
 
-    if (error) {
-      setNotificationBanner(`No-show update failed: ${error.message}`);
-      return;
-    }
-    await fetchDashboardData();
-    setNotificationBanner(`Marked ${session.patient_name} as No-Show.`);
+  const renderRequestCard = (r: ChamberRequest) => {
+    const m = reqMonths[r.id] || r.months || 6;
+    const perDay = Math.floor((toMin(r.t2) - toMin(r.t1)) / r.slot);
+    return (
+      <div key={r.id} className={`rq ${r.kind === 'renewal' ? 'renew' : ''}`}>
+        <div className="rq-h">
+          <span className="r3">
+            <Disc src={r.mode === 'Video' ? `${ASSETS}/icons-new/video.png` : `${ASSETS}/icons-new/store.png`} alt={r.ph} />
+          </span>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <b style={{ fontSize: 16, display: 'block', color: 'var(--fg)' }}>{r.ph}</b>
+            <small style={{ color: 'var(--muted)', fontSize: 12 }}>{r.addr}</small>
+          </div>
+          <div style={{ textAlign: 'right', flex: 'none' }}>
+            <span className={`chip ${r.kind === 'renewal' ? 'info' : 'br'}`}>
+              {r.kind === 'renewal' ? 'Renewal request' : 'New chamber request'}
+            </span>
+            <small style={{ display: 'block', marginTop: 4, color: 'var(--faint)', fontSize: 11 }}>
+              {r.atLabel}
+            </small>
+          </div>
+        </div>
+
+        <div className="rq-b">
+          <div className="sched">
+            {r.days.map((d) => (
+              <span key={d} className="day">
+                {d}
+              </span>
+            ))}
+            <span>
+              <Clock size={13} />
+              {to12h(r.t1)} – {to12h(r.t2)}
+            </span>
+            <span>
+              {r.slot}-min slots · {perDay} per day
+            </span>
+            <span>Fee ₹{r.fee}</span>
+            <span>{r.mode}</span>
+          </div>
+
+          <div className="kv">
+            <span>Pharmacy owner</span>
+            <b>
+              {r.owner} · {r.phMob}
+            </b>
+            <span>Drug licence / reg.</span>
+            <b>{r.reg}</b>
+          </div>
+
+          {r.note && <div className="rq-note">“{r.note}”</div>}
+
+          <div className="rq-dur">
+            <div>
+              <b style={{ fontSize: 13, display: 'block', color: 'var(--fg)' }}>
+                They asked for {r.months} month{r.months > 1 ? 's' : ''}. Approve for
+              </b>
+              <small style={{ color: 'var(--muted)', fontSize: 12 }}>
+                Valid {formatDate(todayDate)} to <b style={{ color: 'var(--fg)' }}>{addMonthsLabel(todayDate, m)}</b>
+              </small>
+            </div>
+            <div className="seg">
+              {[1, 3, 6].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  className={m === n ? 'on' : ''}
+                  onClick={() => setReqMonths((p) => ({ ...p, [r.id]: n }))}
+                >
+                  {n} month{n > 1 ? 's' : ''}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="rq-f">
+            <button type="button" className="btn btn-x" onClick={() => handleDecline(r.id)}>
+              Decline
+            </button>
+            <button type="button" className="btn btn-ok" onClick={() => handleApprove(r.id)}>
+              <Check size={15} />
+              Approve for {m} month{m > 1 ? 's' : ''}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   };
 
-  const handlePostponeSession = async () => {
-    if (!postponeSession || !postponeDate || !postponeTime) return;
-    const updatedIso = new Date(`${postponeDate}T${postponeTime}:00`).toISOString();
+  const activeReportAppt = appts.find((a) => a.id === reportModalId) || null;
+  const activeAskAppt = appts.find((a) => a.id === askModalId) || null;
 
-    const { error } = await supabase
-      .from('appointments')
-      .update({ scheduled_at: updatedIso, status: 'rescheduled' })
-      .eq('id', postponeSession.id);
+  const weekDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const hours = Array.from({ length: 13 }, (_, i) => 9 + i); // 9 AM - 9 PM
 
-    if (error) {
-      setNotificationBanner(`Reschedule failed: ${error.message}`);
-      return;
-    }
-
-    const patientLabel = postponeSession.patient_name;
-    setPostponeSession(null);
-    await fetchDashboardData();
-    setNotificationBanner(`Rescheduled appointment with ${patientLabel} to ${formatDateDisplay(updatedIso)} at ${postponeTime}.`);
-  };
-
-  const handleLogout = async () => {
-    await supabase.auth.signOut();
-    if (onLogout) {
-      onLogout();
-      return;
-    }
-    window.location.replace('/');
-  };
-
-  const handleHomeClick = () => {
-    if (onNavigateHome) {
-      onNavigateHome();
-      return;
-    }
-    if (onNavigatePatient) {
-      onNavigatePatient();
-      return;
-    }
-    window.location.replace('/portal/dashboard');
-  };
+  const filteredAppts = appts.filter((a) => {
+    const matchTab =
+      aptFilter === 'today' ? a.dateOffset === 0 : aptFilter === 'up' ? a.dateOffset > 0 : a.dateOffset < 0;
+    const matchCh = !chamberFilter || a.reqId === chamberFilter;
+    return matchTab && matchCh;
+  });
 
   return (
-    <div className="portal-scope min-h-screen bg-[#fdfaf6] font-sans pb-24 text-neutral-900">
-      {/* Top Header */}
-      <header className="bg-[#f9eee3] px-6 py-4 flex items-center justify-between border-b border-[#f0dac5] sticky top-0 z-30 shadow-xs">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 bg-[#c84b31] rounded-xl flex items-center justify-center text-white font-black text-xl shadow-xs">
-            S
-          </div>
-          <div>
-            <h1 className="font-black text-gray-900 tracking-tight leading-tight">SEVADHARAM</h1>
-            <p className="text-[10px] text-gray-500 font-bold tracking-widest uppercase">
-              Clinical Practitioner Portal
-            </p>
-          </div>
-        </div>
-
-        <div className="hidden md:flex items-center gap-3 px-3.5 py-1.5 bg-white/80 backdrop-blur-md rounded-2xl border border-[#f0dac5] shadow-xs">
-          <div className="w-8 h-8 rounded-xl bg-[#fdfaf6] border border-[#f0dac5] flex items-center justify-center text-brand font-bold text-xs shrink-0 overflow-hidden">
-            {doctor?.profilePic || doctor?.avatar_url ? (
-              <img
-                src={doctor.profilePic || doctor.avatar_url}
-                alt={doctor.full_name}
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <User className="w-4 h-4 text-neutral-400" />
-            )}
-          </div>
-          <div>
-            <div className="flex items-center gap-1.5">
-              <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span className="text-xs font-bold text-gray-800">
-                {doctor?.full_name || currentUser?.full_name || currentUser?.email || 'Doctor'}
-              </span>
-              <span className="text-[10px] text-brand font-bold uppercase">
-                ({doctor?.specialty || 'Clinical Practitioner'})
-              </span>
-            </div>
-            <span className="text-[9px] font-mono font-bold text-neutral-400 uppercase tracking-wider block">
-              ID: {doctor?.userId || doctor?.id || 'UNVERIFIED'}
-            </span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={fetchDashboardData}
-            className="p-2.5 bg-white hover:bg-neutral-100 rounded-xl border border-[#f0dac5] text-neutral-700 transition cursor-pointer"
-            title="Refresh Schedules"
-          >
-            <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
-          </button>
-          <button
-            type="button"
-            onClick={handleHomeClick}
-            className="flex items-center gap-2 px-4 py-2 bg-white hover:bg-neutral-100 rounded-xl text-xs font-bold text-neutral-800 border border-[#f0dac5] transition cursor-pointer"
-          >
-            <Home className="w-4 h-4" /> Home
-          </button>
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="p-2.5 bg-white hover:bg-red-50 text-neutral-700 hover:text-red-600 rounded-xl border border-[#f0dac5] transition cursor-pointer"
-            title="Logout"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
-        </div>
-      </header>
-
-      {/* Broadcast Notification Alert */}
-      {notificationBanner && (
-        <div className="bg-emerald-500 text-white px-6 py-2.5 text-xs font-bold flex items-center justify-between shadow-sm animate-in fade-in">
-          <div className="flex items-center gap-2 mx-auto">
-            <CheckCircle2 className="w-4 h-4" />
-            <span>{notificationBanner}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setNotificationBanner(null)}
-            className="cursor-pointer font-black text-sm"
-          >
-            ✕
-          </button>
+    <div className="sd-doc">
+      {toastMsg && (
+        <div className="toast-box">
+          <Check size={15} style={{ color: '#58C443' }} />
+          <span>{toastMsg}</span>
         </div>
       )}
 
-      <main className="max-w-5xl mx-auto p-4 md:p-8 space-y-8 mt-2">
-        {/* Welcome Section */}
-        <div className="bg-white rounded-3xl p-6 md:p-8 border border-[#f0dac5] shadow-sm flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-          <div className="flex items-center gap-4">
-            {(currentUser?.profilePic || doctor?.avatar_url) && (
-              <img
-                src={currentUser?.profilePic || doctor?.avatar_url}
-                alt={doctor?.full_name || 'Doctor'}
-                className="w-16 h-16 rounded-2xl object-cover border-2 border-[#f0dac5] shadow-xs shrink-0"
-              />
-            )}
+      <div className="shell">
+        {/* Sidebar */}
+        <aside className={`side ${menuOpen ? 'open' : ''}`}>
+          <div className="brand">
+            <div className="logo">
+              <img src={`${ASSETS}/logo/sevadharm_logo.png`} alt="SevaDharam" />
+            </div>
             <div>
-              <h2 className="text-3xl font-extrabold text-neutral-900 tracking-tight">
-                Welcome,{' '}
-                <span className="text-[#de7649]">
-                  {doctor?.full_name || currentUser?.full_name || currentUser?.name || 'Doctor'}
-                </span>
-              </h2>
-              <p className="text-neutral-500 mt-1 text-sm font-medium">
-                Configure your 30-day consultation roster, initiate real-time video consults, and manage patient records.
-              </p>
+              <div className="bname">
+                Seva<b>Dharam</b>
+              </div>
+              <div className="bsub">DOCTOR'S PLATFORM</div>
             </div>
           </div>
-          <div className="flex items-center gap-2 bg-[#fdfaf6] px-4 py-2 rounded-2xl border border-[#f0dac5]">
-            <span className="text-xs font-bold text-neutral-600">Active Bookings:</span>
-            <span className="font-mono text-sm font-black text-[#de7649]">{appointments.length}</span>
+
+          <nav>
+            {navGroups.map((grp) => (
+              <div key={grp.title}>
+                <div className="ng">{grp.title}</div>
+                {grp.items.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`nv ${tab === item.id ? 'on' : ''}`}
+                    onClick={() => {
+                      setTab(item.id);
+                      setMenuOpen(false);
+                    }}
+                  >
+                    <span className="n3">
+                      <Disc src={item.icon} alt={item.label} />
+                    </span>
+                    <span>{item.label}</span>
+                    {item.badge ? (
+                      <span className={`cnt ${item.amber ? 'am' : ''}`}>{item.badge}</span>
+                    ) : null}
+                  </button>
+                ))}
+              </div>
+            ))}
+          </nav>
+
+          <div className="side-foot">
+            <button
+              type="button"
+              className={`side-prof ${tab === 'profile' ? 'on' : ''}`}
+              onClick={() => {
+                setTab('profile');
+                setMenuOpen(false);
+              }}
+              aria-label="View doctor profile"
+              title="View profile"
+            >
+              <div className="av" style={{ background: 'linear-gradient(135deg,#E0510F,#F08A3C)' }}>
+                {initials(profile.name)}
+              </div>
+              <div className="who" style={{ minWidth: 0, flex: 1 }}>
+                <b style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {profile.name}
+                </b>
+                <span>{profile.spec}</span>
+              </div>
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: 34, height: 34 }}
+              onClick={onLogout}
+              aria-label="Log out"
+              title="Log out"
+            >
+              <LogOut size={16} />
+            </button>
           </div>
-        </div>
+        </aside>
 
-        {/* 1. Schedule & Availability Builder (30-Day Rolling Calendar) */}
-        <section className="bg-white rounded-3xl border border-[#f0dac5] p-6 md:p-8 shadow-sm space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-neutral-100 pb-4">
-            <div className="flex items-center gap-2.5">
-              <div className="p-2 bg-orange-100 text-[#de7649] rounded-xl">
-                <CalendarPlus className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-base font-extrabold text-neutral-900 uppercase tracking-wide">
-                  Manage 30-Day Availability
-                </h3>
-                <p className="text-xs text-neutral-400">
-                  Slots published here span up to 1 month ahead for patient bookings.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
+        {/* Main */}
+        <div className="main">
+          <header className="top">
+            <button
+              type="button"
+              className="menu-btn"
+              onClick={() => setMenuOpen((o) => !o)}
+              aria-label="Open menu"
+            >
+              <Menu size={18} />
+            </button>
+            <div className="dt-t">Doctor's Platform</div>
+            <div className="top-r">
               <button
                 type="button"
-                onClick={handleSyncGoogleCalendar}
-                className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer"
-                title="Refresh 30-day roster"
+                className={`theme-sw ${theme === 'dark' ? 'dark' : ''}`}
+                onClick={toggleTheme}
+                aria-label="Switch light or dark mode"
               >
-                <Calendar className="w-3.5 h-3.5" /> Sync 1-Month Roster
+                <Sun size={14} />
+                <Moon size={14} />
+                <span className="knob">{theme === 'dark' ? <Moon size={13} /> : <Sun size={13} />}</span>
               </button>
-              <span className="text-[11px] font-bold text-emerald-600 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-200">
-                ● Live Sync
-              </span>
-            </div>
-          </div>
-
-          {/* Day Selector Horizontal Scrollable Bar for 30 Days */}
-          <div className="flex gap-2 overflow-x-auto pb-2 custom-scrollbar">
-            {next30Days.map((date, idx) => {
-              const isSelected = formatDateISO(date) === selectedDateStr;
-              return (
-                <button
-                  type="button"
-                  key={idx}
-                  onClick={() => setSelectedDate(date)}
-                  className={`flex flex-col items-center py-3 px-4 rounded-2xl border transition-all shrink-0 cursor-pointer min-w-[70px] ${
-                    isSelected
-                      ? 'border-[#de7649] bg-[#de7649] text-white shadow-md shadow-[#de7649]/20 font-bold'
-                      : 'border-neutral-200 bg-[#fdfaf6] text-neutral-600 hover:border-[#de7649]/50 hover:bg-orange-50/40'
-                  }`}
-                >
-                  <span
-                    className={`text-[9px] font-bold uppercase tracking-wider ${
-                      isSelected ? 'text-white/90' : 'text-neutral-400'
-                    }`}
-                  >
-                    {idx === 0
-                      ? 'Today'
-                      : idx === 1
-                        ? 'Tom'
-                        : date.toLocaleDateString('en-US', { weekday: 'short' })}
-                  </span>
-                  <span className="text-base font-black mt-1">{date.getDate()}</span>
-                  <span
-                    className={`text-[9px] font-semibold mt-0.5 ${
-                      isSelected ? 'text-white/80' : 'text-neutral-400'
-                    }`}
-                  >
-                    {date.toLocaleDateString('en-US', { month: 'short' })}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Time Slot Injection Form */}
-          <div className="pt-4 border-t border-neutral-100 space-y-4">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div>
-                <h4 className="text-neutral-900 font-extrabold text-sm">
-                  Active Slots for {formatDateDisplay(selectedDate)}
-                </h4>
-                <p className="text-xs text-neutral-500">
-                  Add online video consultation or in-person chamber timings.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={newSlotType}
-                  onChange={(e) => setNewSlotType(e.target.value as 'online' | 'offline')}
-                  className="px-3 py-2 bg-neutral-50 border border-neutral-200 rounded-xl text-xs font-bold text-neutral-700 outline-none"
-                >
-                  <option value="online">Online Video Consult</option>
-                  <option value="offline">In-Person Chamber</option>
-                </select>
-                <input
-                  type="time"
-                  value={newTimeInput}
-                  onChange={(e) => setNewTimeInput(e.target.value)}
-                  className="px-3 py-2 bg-neutral-50 border border-neutral-200 rounded-xl text-xs font-semibold text-neutral-800 outline-none focus:border-[#de7649]"
-                />
-                <button
-                  type="button"
-                  onClick={handleAddSlot}
-                  disabled={!newTimeInput}
-                  className="flex items-center gap-1.5 px-4 py-2 bg-[#de7649] hover:bg-[#c84b31] text-white rounded-xl text-xs font-bold transition disabled:opacity-40 cursor-pointer shadow-xs"
-                >
-                  <Plus className="w-4 h-4" /> Add Slot
-                </button>
-              </div>
-            </div>
-
-            {/* List of Slots for Selected Day */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 pt-2">
-              {currentDaySlots.length === 0 ? (
-                <div className="col-span-full py-8 text-center border-2 border-dashed border-neutral-200 rounded-2xl bg-neutral-50/50 text-neutral-400 text-xs font-medium">
-                  No slots configured for {formatDateDisplay(selectedDate)}. Add a time slot above to open bookings.
-                </div>
-              ) : (
-                currentDaySlots.map((slot) => (
-                  <div
-                    key={slot.id}
-                    className={`flex items-center justify-between p-3.5 rounded-2xl border transition-all ${
-                      slot.isBooked
-                        ? 'bg-neutral-100 border-neutral-200 text-neutral-400'
-                        : 'bg-[#fffaf5] border-[#f0dac5] text-neutral-900 shadow-2xs'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <Clock className={`w-4 h-4 ${slot.isBooked ? 'text-neutral-400' : 'text-[#de7649]'}`} />
-                      <div>
-                        <p className="text-xs font-extrabold font-mono">{slot.time}</p>
-                        <span
-                          className={`text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded ${
-                            slot.type === 'online' ? 'bg-blue-50 text-blue-600' : 'bg-emerald-50 text-emerald-600'
-                          }`}
-                        >
-                          {slot.type === 'online' ? 'Video' : 'In-Person'}
-                        </span>
-                      </div>
-                    </div>
-                    {!slot.isBooked && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteSlot(slot.id)}
-                        className="p-1.5 text-neutral-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition cursor-pointer"
-                        title="Delete slot"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </section>
-
-        {/* 2. LIVE SESSIONS */}
-        <section className="space-y-4">
-          <div className="flex items-center gap-2">
-            <div className="w-2.5 h-2.5 rounded-full bg-red-500 animate-ping" />
-            <h3 className="text-xs font-extrabold tracking-widest text-neutral-800 uppercase">
-              Live Consultations in Progress ({liveSessions.length})
-            </h3>
-          </div>
-
-          {liveSessions.length === 0 ? (
-            <div className="bg-white p-6 rounded-3xl border border-[#f0dac5] text-center text-xs font-semibold text-neutral-400 shadow-xs">
-              No live calls active right now. Start upcoming sessions below when scheduled.
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {liveSessions.map((session) => (
-                <div
-                  key={session.id}
-                  className="bg-white p-5 rounded-3xl border-2 border-[#de7649] shadow-md flex items-center justify-between"
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 rounded-2xl bg-orange-100 text-[#de7649] flex items-center justify-center font-bold">
-                      <Video className="w-6 h-6 animate-pulse" />
-                    </div>
-                    <div>
-                      <h4 className="font-extrabold text-sm text-neutral-900">{session.patient_name}</h4>
-                      <p className="text-xs text-neutral-500 font-mono">
-                        Started: {formatTimeDisplay(session.scheduled_at)}
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleStartConsultation(session)}
-                    className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold uppercase tracking-wider rounded-xl transition shadow-sm cursor-pointer flex items-center gap-1.5"
-                  >
-                    <Video className="w-4 h-4" /> Re-Enter Call
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {/* 3. UPCOMING SCHEDULED CONSULTATIONS */}
-        <section className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-neutral-800">
-              <Calendar className="w-4 h-4 text-[#de7649]" />
-              <h3 className="text-xs font-extrabold tracking-widest uppercase">
-                Upcoming Scheduled Appointments
-              </h3>
-            </div>
-            <span className="text-xs text-neutral-400 font-semibold">
-              {upcomingSessions.length} Patient(s) Waiting
-            </span>
-          </div>
-
-          <div className="bg-white border border-[#f0dac5] rounded-3xl shadow-sm overflow-hidden divide-y divide-neutral-100">
-            {upcomingSessions.length === 0 ? (
-              <div className="p-8 text-center text-xs font-medium text-neutral-400">
-                No upcoming appointments booked on the clinical registry yet.
-              </div>
-            ) : (
-              upcomingSessions.map((session) => (
-                <div
-                  key={session.id}
-                  className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-neutral-50/80 transition"
-                >
-                  <div className="flex items-center gap-4">
-                    <div className="w-12 h-12 rounded-2xl bg-neutral-100 flex items-center justify-center text-neutral-500 font-bold shrink-0">
-                      <User className="w-5 h-5 text-neutral-700" />
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h4 className="font-extrabold text-sm text-neutral-900">{session.patient_name}</h4>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-3 mt-1 text-xs text-neutral-500 font-medium">
-                        <span>📅 {formatDateDisplay(session.scheduled_at)}</span>
-                        <span>🕒 {formatTimeDisplay(session.scheduled_at)}</span>
-                        <span className="px-2 py-0.5 bg-orange-100 text-[#de7649] text-[10px] font-bold rounded-md uppercase">
-                          {session.appointment_type || 'Online Consult'}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-end gap-2 self-end md:self-auto">
-                    <button
-                      type="button"
-                      onClick={() => handleDoctorCancel(session)}
-                      className="px-3 py-2 bg-neutral-100 hover:bg-neutral-200 text-neutral-700 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1"
-                      title="Cancel appointment"
-                    >
-                      <X className="w-3.5 h-3.5" /> Cancel
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handlePatientNoShow(session)}
-                      className="px-3 py-2 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1"
-                      title="Mark patient as No-Show"
-                    >
-                      <UserX className="w-3.5 h-3.5" /> No-Show
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setPostponeSession(session)}
-                      className="px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1"
-                      title="Reschedule this appointment"
-                    >
-                      <CalendarDays className="w-3.5 h-3.5" /> Postpone
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleStartConsultation(session)}
-                      className="px-5 py-2.5 bg-[#de7649] hover:bg-[#c84b31] text-white text-xs font-bold rounded-xl transition shadow-xs cursor-pointer flex items-center gap-1.5"
-                    >
-                      <Video className="w-3.5 h-3.5" /> Start Meeting
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </section>
-
-        {/* 4. PREVIOUS SESSIONS & CLINICAL HISTORY */}
-        <section className="space-y-4">
-          <div className="flex items-center gap-2 text-neutral-800">
-            <History className="w-4 h-4 text-neutral-500" />
-            <h3 className="text-xs font-extrabold tracking-widest uppercase">
-              Previous Consultations Archive
-            </h3>
-          </div>
-
-          <div className="bg-white border border-neutral-200 rounded-3xl shadow-sm overflow-hidden divide-y divide-neutral-100">
-            {previousSessions.length === 0 ? (
-              <div className="p-6 text-center text-xs font-medium text-neutral-400">
-                No past consultations found in your archive.
-              </div>
-            ) : (
-              previousSessions.map((session) => (
-                <div key={session.id} className="p-5 flex items-center justify-between">
-                  <div className="flex items-center gap-4">
-                    <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100">
-                      <CheckCircle2 className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <h4 className="font-extrabold text-sm text-neutral-900">{session.patient_name}</h4>
-                      <p className="text-xs text-neutral-400 mt-0.5">
-                        {session.status.replace('_', ' ')} on {formatDateDisplay(session.scheduled_at)}
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedSession(session)}
-                    className="text-xs font-extrabold text-[#de7649] hover:underline uppercase tracking-wider cursor-pointer"
-                  >
-                    View Notes
-                  </button>
-                </div>
-              ))
-            )}
-          </div>
-        </section>
-      </main>
-
-      {/* POSTPONE / RESCHEDULE MODAL */}
-      <AnimatePresence>
-        {postponeSession && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setPostponeSession(null)}
-              className="absolute inset-0 bg-neutral-900/60 backdrop-blur-sm"
-            />
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="relative w-full max-w-sm bg-white rounded-3xl shadow-2xl p-6 md:p-8 space-y-6"
-            >
-              <div className="flex items-center justify-between border-b border-neutral-100 pb-4">
-                <div className="flex items-center gap-2">
-                  <div className="p-2 bg-amber-100 text-amber-600 rounded-lg">
-                    <CalendarDays className="w-5 h-5" />
-                  </div>
-                  <h3 className="text-lg font-extrabold text-neutral-900">Postpone Session</h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPostponeSession(null)}
-                  className="p-2 hover:bg-neutral-100 rounded-full cursor-pointer"
-                >
-                  <X className="w-5 h-5 text-neutral-500" />
-                </button>
-              </div>
-
-              <div className="space-y-4">
-                <p className="text-xs text-neutral-500 font-medium">
-                  Select a new date and time for your appointment with{' '}
-                  <span className="font-bold text-neutral-900">{postponeSession.patient_name}</span>.
-                </p>
-
-                <div className="space-y-3">
-                  <div>
-                    <label className="block text-[10px] font-bold uppercase text-neutral-400 mb-1">
-                      New Date
-                    </label>
-                    <input
-                      type="date"
-                      value={postponeDate}
-                      onChange={(e) => setPostponeDate(e.target.value)}
-                      className="w-full px-4 py-3 bg-neutral-50 border border-neutral-200 rounded-xl text-sm outline-none focus:border-brand"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-bold uppercase text-neutral-400 mb-1">
-                      New Time
-                    </label>
-                    <input
-                      type="time"
-                      value={postponeTime}
-                      onChange={(e) => setPostponeTime(e.target.value)}
-                      className="w-full px-4 py-3 bg-neutral-50 border border-neutral-200 rounded-xl text-sm outline-none focus:border-brand"
-                    />
-                  </div>
-                </div>
-              </div>
-
               <button
                 type="button"
-                onClick={handlePostponeSession}
-                disabled={!postponeDate || !postponeTime}
-                className="w-full py-3.5 bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold rounded-xl transition cursor-pointer disabled:opacity-50"
+                className="icon-btn"
+                onClick={() => setTab('requests')}
+                aria-label="Approval requests"
               >
-                Confirm Reschedule
+                <Bell size={17} />
+                {pendingReqs.length > 0 && <span className="dot">{pendingReqs.length}</span>}
               </button>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+              <span className="live">Verified</span>
+            </div>
+          </header>
 
-      {/* Appointment Detail & Notes Modal */}
-      <AnimatePresence>
-        {selectedSession && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setSelectedSession(null)}
-              className="absolute inset-0 bg-neutral-900/50 backdrop-blur-sm"
-            />
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl p-6 md:p-8 space-y-6"
-            >
-              <div className="flex items-center justify-between border-b border-neutral-100 pb-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-orange-100 text-[#de7649] flex items-center justify-center font-bold">
-                    <FileText className="w-5 h-5" />
-                  </div>
+          <main className="content">
+            {/* ===== DASHBOARD TAB ===== */}
+            {tab === 'dash' && (
+              <div className="page">
+                <div className="welcome">
+                  <span
+                    className="orb"
+                    style={{
+                      width: 220,
+                      height: 220,
+                      right: -60,
+                      top: -90,
+                      background: 'radial-gradient(circle, rgba(255,255,255,.25), transparent 65%)',
+                    }}
+                  />
+                  <span className="w3">
+                    <Disc src={`${ASSETS}/icons-original/icon_3d_doctor.png`} alt="Doctor" />
+                  </span>
                   <div>
-                    <h3 className="text-lg font-extrabold text-neutral-900">
-                      {selectedSession.patient_name}
-                    </h3>
-                    <p className="text-xs text-neutral-400 font-mono">
-                      ID: #{selectedSession.id.slice(0, 8)}
+                    <h2>
+                      {greeting}, {profile.name}
+                    </h2>
+                    <p>
+                      {formatDate(todayDate)} · {profile.spec} · {activeChambers.length} active chambers
                     </p>
                   </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedSession(null)}
-                  className="p-2 hover:bg-neutral-100 rounded-full cursor-pointer"
-                >
-                  <X className="w-5 h-5 text-neutral-500" />
-                </button>
-              </div>
-
-              <div className="space-y-4 text-xs text-neutral-600">
-                <div className="p-4 bg-neutral-50 rounded-2xl space-y-2">
-                  <div className="flex justify-between">
-                    <span className="font-bold uppercase text-neutral-400">Scheduled Date:</span>
-                    <span className="font-bold text-neutral-800">
-                      {formatDateDisplay(selectedSession.scheduled_at)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="font-bold uppercase text-neutral-400">Time:</span>
-                    <span className="font-bold text-neutral-800">
-                      {formatTimeDisplay(selectedSession.scheduled_at)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="font-bold uppercase text-neutral-400">Type:</span>
-                    <span className="font-bold text-neutral-800 uppercase">
-                      {selectedSession.appointment_type || 'online'}
-                    </span>
+                  <div style={{ marginLeft: 'auto' }}>
+                    <button type="button" className="btn btn-hero" onClick={() => setTab('calendar')}>
+                      <CalIcon size={16} />
+                      Open calendar
+                    </button>
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-[10px] font-bold uppercase text-neutral-400 mb-1">
-                    Clinical Notes &amp; Diagnosis
-                  </label>
-                  <div className="p-3.5 bg-neutral-50 rounded-xl border border-neutral-200 text-neutral-800 font-medium">
-                    {selectedSession.notes || selectedSession.diagnosis || 'No clinical notes added yet.'}
+                {pendingReqs.length > 0 && (
+                  <div className="panel highlight" style={{ marginBottom: 16 }}>
+                    <div className="panel-h">
+                      <h3>
+                        <span className="p3">
+                          <Disc src={`${ASSETS}/icons-new/alarm.png`} alt="Approval" />
+                        </span>
+                        <span>Needs your approval</span>
+                        <span className="chip br">{pendingReqs.length}</span>
+                      </h3>
+                      <button type="button" className="link" onClick={() => setTab('requests')}>
+                        All requests →
+                      </button>
+                    </div>
+                    <div className="g g2">{pendingReqs.slice(0, 2).map(renderRequestCard)}</div>
+                  </div>
+                )}
+
+                <div className="stats">
+                  <div className="stat" style={{ '--accent': 'var(--brand-tint)' } as React.CSSProperties}>
+                    <span className="s3">
+                      <Disc src={`${ASSETS}/icons-new/users.png`} delay="-0.2s" alt="Patients" />
+                    </span>
+                    <span className="l">Today's patients</span>
+                    <span className="v">{todayAppts.length}</span>
+                    <span className="d">Care</span>
+                  </div>
+                  <div className="stat" style={{ '--accent': 'var(--info-tint)' } as React.CSSProperties}>
+                    <span className="s3">
+                      <Disc src={`${ASSETS}/icons-new/calendar.png`} delay="-0.6s" alt="Next 7 days" />
+                    </span>
+                    <span className="l">Next 7 days</span>
+                    <span className="v">22</span>
+                    <span className="d">booked consultations</span>
+                  </div>
+                  <div className="stat" style={{ '--accent': 'var(--plum-tint)' } as React.CSSProperties}>
+                    <span className="s3">
+                      <Disc src={`${ASSETS}/icons-original/3d_report.png`} delay="-1s" alt="Reports" />
+                    </span>
+                    <span className="l">Reports to review</span>
+                    <span className="v">{reportsToReview.length}</span>
+                    <span className="d">uploaded before visits</span>
+                  </div>
+                  <div className="stat" style={{ '--accent': 'var(--leaf-tint)' } as React.CSSProperties}>
+                    <span className="s3">
+                      <Disc src={`${ASSETS}/icons-new/store.png`} delay="-1.4s" alt="Chambers" />
+                    </span>
+                    <span className="l">Active chambers</span>
+                    <span className="v">{activeChambers.length}</span>
+                    <span className="d">
+                      {endingSoon.length ? `${endingSoon.length} ending within 30 days` : 'All valid'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="g g-main">
+                  <div className="panel">
+                    <div className="panel-h">
+                      <h3>
+                        <span className="p3">
+                          <Disc src={`${ASSETS}/icons-new/users.png`} alt="Consultations" />
+                        </span>
+                        <span>Today's consultations</span>
+                      </h3>
+                      <button type="button" className="link" onClick={() => setTab('appts')}>
+                        All appointments →
+                      </button>
+                    </div>
+                    {todayAppts.map((b) => (
+                      <div key={b.id} className="ag-slot">
+                        <b>{b.time}</b>
+                        <div className="ag-p">
+                          <div className="who-cell">
+                            <span className="av" style={{ background: avGrad(b.patientName) }}>
+                              {initials(b.patientName)}
+                            </span>
+                            <div>
+                              <b>{b.patientName}</b>
+                              <small>
+                                {b.age} / {b.gender} · {b.visitType} · {b.reason}
+                              </small>
+                            </div>
+                          </div>
+                          <div className="row" style={{ gap: 6 }}>
+                            <span className="chip mut">Booked via {b.via}</span>
+                            <span
+                              className="chip"
+                              style={{
+                                background: `color-mix(in srgb, ${chColor(b.chamber)} 18%, var(--surface))`,
+                                color: 'var(--fg)',
+                              }}
+                            >
+                              {b.chamber}
+                            </span>
+                            {b.reportStatus === 'uploaded' ? (
+                              <span className="chip info dot">Reports uploaded</span>
+                            ) : b.reportStatus === 'requested' ? (
+                              <span className="chip warn dot">Reports asked</span>
+                            ) : b.reportStatus === 'reviewed' ? (
+                              <span className="chip ok dot">Reports reviewed</span>
+                            ) : (
+                              <span style={{ color: 'var(--faint)', fontSize: 12 }}>No reports asked</span>
+                            )}
+                          </div>
+                          <div className="row" style={{ gap: 6 }}>
+                            {b.reportStatus === 'uploaded' || b.reportStatus === 'reviewed' ? (
+                              <button
+                                type="button"
+                                className="btn btn-p btn-sm"
+                                onClick={() => {
+                                  setReportModalId(b.id);
+                                  setReviewNote(b.reportNote || '');
+                                }}
+                              >
+                                <Eye size={13} />
+                                View reports
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn-g btn-sm"
+                                onClick={() => {
+                                  setAskModalId(b.id);
+                                  setAskSelection(['Previous prescriptions', 'ECG']);
+                                }}
+                              >
+                                <FileText size={13} />
+                                Ask for reports
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="stack">
+                    <div className="panel">
+                      <div className="panel-h">
+                        <h3>
+                          <span className="p3">
+                            <Disc src={`${ASSETS}/icons-original/3d_report.png`} alt="Reports" />
+                          </span>
+                          <span>Reports to review</span>
+                        </h3>
+                        <button type="button" className="link" onClick={() => setTab('reports')}>
+                          All →
+                        </button>
+                      </div>
+                      {reportsToReview.map((b) => (
+                        <button
+                          key={b.id}
+                          type="button"
+                          className="nrow"
+                          onClick={() => {
+                            setReportModalId(b.id);
+                            setReviewNote(b.reportNote || '');
+                          }}
+                        >
+                          <span className="n3">
+                            <Disc src={`${ASSETS}/icons-original/3d_report.png`} alt="" />
+                          </span>
+                          <div>
+                            <p>
+                              <b>{b.patientName}</b> · {(b.reportItems || []).join(', ')}
+                            </p>
+                            <small>
+                              {b.dateLabel} {b.time} · {b.chamber}
+                            </small>
+                          </div>
+                        </button>
+                      ))}
+                      {reportsToReview.length === 0 && <div className="empty">Nothing waiting.</div>}
+                    </div>
+
+                    {endingSoon.length > 0 && (
+                      <div className="panel">
+                        <div className="panel-h">
+                          <h3>
+                            <span className="p3">
+                              <Disc src={`${ASSETS}/icons-new/alarm.png`} alt="Ending soon" />
+                            </span>
+                            <span>Ending soon</span>
+                          </h3>
+                        </div>
+                        {endingSoon.map((c) => (
+                          <div
+                            key={c.id}
+                            className="row"
+                            style={{
+                              justifyContent: 'space-between',
+                              padding: '7px 0',
+                              flexWrap: 'nowrap',
+                            }}
+                          >
+                            <div>
+                              <b style={{ fontSize: 13, color: 'var(--fg)', display: 'block' }}>{c.ph}</b>
+                              <small style={{ color: 'var(--faint)', fontSize: 11.5 }}>
+                                {c.days.join(' & ')} · ends {c.validUntil}
+                              </small>
+                            </div>
+                            <span className="chip warn">{c.daysLeft} days</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
+            )}
 
-              <div className="flex gap-3">
-                <button
-                  type="button"
-                  onClick={() => setSelectedSession(null)}
-                  className="w-full py-3 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 text-xs font-bold rounded-xl transition cursor-pointer"
-                >
-                  Close Record
-                </button>
+            {/* ===== APPROVAL REQUESTS TAB ===== */}
+            {tab === 'requests' && (
+              <div className="page">
+                <div className="ph">
+                  <div>
+                    <div className="crumb">
+                      Dashboard › <b>Approval requests</b>
+                    </div>
+                    <h1>Approval requests</h1>
+                    <p>Pharmacies that want to list you. You choose how long each approval lasts: 1, 3 or 6 months.</p>
+                  </div>
+                </div>
+                {pendingReqs.length > 0 ? (
+                  <div className="g g2">{pendingReqs.map(renderRequestCard)}</div>
+                ) : (
+                  <div className="panel empty">All caught up. No pending approval requests.</div>
+                )}
+
+                <div className="panel" style={{ marginTop: 16 }}>
+                  <div className="panel-h">
+                    <h3>
+                      <span className="p3">
+                        <Disc src={`${ASSETS}/icons-new/book.png`} alt="History" />
+                      </span>
+                      <span>Decision history</span>
+                    </h3>
+                  </div>
+                  <div className="tw">
+                    <table className="t">
+                      <thead>
+                        <tr>
+                          <th>Pharmacy</th>
+                          <th>Schedule</th>
+                          <th>Decision</th>
+                          <th>Valid</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {requests
+                          .filter((r) => r.status !== 'pending')
+                          .map((r) => (
+                            <tr key={r.id}>
+                              <td>
+                                <b>{r.ph}</b>
+                                <small style={{ display: 'block', color: 'var(--muted)' }}>{r.addr}</small>
+                              </td>
+                              <td>
+                                {r.days.join(' & ')} · {to12h(r.t1)} – {to12h(r.t2)}
+                              </td>
+                              <td>
+                                {r.status === 'approved' ? (
+                                  <span className="chip ok dot">Approved · {r.approvedMonths} mo</span>
+                                ) : r.status === 'declined' ? (
+                                  <span className="chip sos dot">Declined</span>
+                                ) : (
+                                  <span className="chip mut">Ended</span>
+                                )}
+                              </td>
+                              <td>{r.validFrom ? `${r.validFrom} – ${r.validUntil}` : '—'}</td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+            )}
 
-      {/* Floating Emergency & AI Tools */}
-      <div className="fixed bottom-6 right-6 flex flex-col gap-3 items-end z-40">
-        <button
-          type="button"
-          className="w-12 h-12 bg-red-600 hover:bg-red-700 text-white rounded-2xl shadow-lg flex flex-col items-center justify-center transition cursor-pointer"
-          title="Emergency SOS"
-        >
-          <AlertTriangle className="w-5 h-5 mb-0.5" />
-          <span className="text-[8px] font-black tracking-wider">SOS</span>
-        </button>
-        <button
-          type="button"
-          className="flex items-center gap-2 px-5 py-3.5 bg-[#f97316] hover:bg-[#ea580c] text-white rounded-2xl shadow-xl font-bold text-xs transition cursor-pointer"
-        >
-          <Sparkles className="w-4 h-4" /> Talk to Seva AI
-        </button>
+            {/* ===== CALENDAR TAB ===== */}
+            {tab === 'calendar' && (
+              <div className="page">
+                <div className="ph">
+                  <div>
+                    <div className="crumb">
+                      Dashboard › <b>My calendar</b>
+                    </div>
+                    <h1>My calendar</h1>
+                    <p>Which pharmacy chamber you sit in, on which day and time.</p>
+                  </div>
+                </div>
+                <div className="legend3">
+                  {requests
+                    .filter((r) => r.status === 'approved' || r.status === 'pending')
+                    .map((r) => (
+                      <span key={r.id}>
+                        <i style={{ background: chColor(r.ph) }} />
+                        {r.ph}
+                        {r.status === 'pending' ? ' (awaiting approval)' : ''}
+                      </span>
+                    ))}
+                </div>
+                <div className="wkw">
+                  <div className="wk">
+                    <div className="wk-h" />
+                    {weekDays.map((d, i) => (
+                      <div key={d} className={`wk-h ${i === 5 ? 'today' : ''}`}>
+                        {d}
+                        <b>{21 + i}</b>
+                      </div>
+                    ))}
+                    <div>
+                      {hours.map((h) => (
+                        <div key={h} className="wk-hr">
+                          {h > 12 ? `${h - 12} PM` : h === 12 ? '12 PM' : `${h} AM`}
+                        </div>
+                      ))}
+                    </div>
+                    {weekDays.map((d) => (
+                      <div key={d} className="wk-col" style={{ height: hours.length * 48 }}>
+                        {requests
+                          .filter((r) => (r.status === 'approved' || r.status === 'pending') && r.days.includes(d))
+                          .map((r) => {
+                            const top = ((toMin(r.t1) - 9 * 60) / 60) * 48;
+                            const height = ((toMin(r.t2) - toMin(r.t1)) / 60) * 48;
+                            return (
+                              <div
+                                key={r.id}
+                                className={`blk ${r.status === 'pending' ? 'pend' : ''}`}
+                                style={{
+                                  ['--c' as string]: chColor(r.ph),
+                                  top,
+                                  height: Math.max(height - 4, 34),
+                                }}
+                              >
+                                <b>{r.ph}</b>
+                                <small>
+                                  {to12h(r.t1)} – {to12h(r.t2)}
+                                </small>
+                                {r.status === 'pending' && (
+                                  <small style={{ color: 'var(--brand-ink)' }}>Pending approval</small>
+                                )}
+                              </div>
+                            );
+                          })}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ===== APPOINTMENTS TAB ===== */}
+            {tab === 'appts' && (
+              <div className="page">
+                <div className="ph">
+                  <div>
+                    <div className="crumb">
+                      Dashboard › <b>Appointments</b>
+                    </div>
+                    <h1>Appointments</h1>
+                    <p>Every booking, the chamber it is in, and which pharmacy or app it came through.</p>
+                  </div>
+                  <div className="ph-act">
+                    <div className="seg">
+                      {([['today', 'Today'], ['up', 'Upcoming'], ['past', 'Past']] as const).map(([k, l]) => (
+                        <button
+                          key={k}
+                          type="button"
+                          className={aptFilter === k ? 'on' : ''}
+                          onClick={() => setAptFilter(k)}
+                        >
+                          {l}
+                        </button>
+                      ))}
+                    </div>
+                    <select
+                      className="inp"
+                      style={{ width: 'auto', minWidth: 180 }}
+                      value={chamberFilter}
+                      onChange={(e) => setChamberFilter(e.target.value)}
+                    >
+                      <option value="">All chambers</option>
+                      {activeChambers.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.ph}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="panel">
+                  <div className="tw">
+                    <table className="t">
+                      <thead>
+                        <tr>
+                          <th>Date & time</th>
+                          <th>Patient</th>
+                          <th>Chamber</th>
+                          <th>Booked via</th>
+                          <th>Visit</th>
+                          <th>Reports</th>
+                          <th />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredAppts.map((b) => (
+                          <tr key={b.id}>
+                            <td>
+                              <b>{b.dateLabel}</b>
+                              <small style={{ display: 'block', color: 'var(--faint)' }}>{b.time}</small>
+                            </td>
+                            <td>
+                              <div className="who-cell">
+                                <span className="av" style={{ background: avGrad(b.patientName) }}>
+                                  {initials(b.patientName)}
+                                </span>
+                                <div>
+                                  <b>{b.patientName}</b>
+                                  <small>
+                                    {b.age} / {b.gender}
+                                  </small>
+                                </div>
+                              </div>
+                            </td>
+                            <td>{b.chamber}</td>
+                            <td>{b.via}</td>
+                            <td>
+                              {b.visitType}
+                              <small style={{ display: 'block', color: 'var(--faint)' }}>{b.reason}</small>
+                            </td>
+                            <td>
+                              {b.reportStatus === 'uploaded' ? (
+                                <span className="chip info dot">Uploaded</span>
+                              ) : b.reportStatus === 'requested' ? (
+                                <span className="chip warn dot">Requested</span>
+                              ) : b.reportStatus === 'reviewed' ? (
+                                <span className="chip ok dot">Reviewed</span>
+                              ) : (
+                                <span style={{ color: 'var(--faint)', fontSize: 12 }}>—</span>
+                              )}
+                            </td>
+                            <td style={{ textAlign: 'right' }}>
+                              {b.reportStatus === 'uploaded' || b.reportStatus === 'reviewed' ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-p btn-sm"
+                                  onClick={() => setReportModalId(b.id)}
+                                >
+                                  View
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="btn btn-g btn-sm"
+                                  onClick={() => setAskModalId(b.id)}
+                                >
+                                  Ask reports
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                        {filteredAppts.length === 0 && (
+                          <tr>
+                            <td colSpan={7} className="empty">
+                              No appointments here.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ===== PATIENT REPORTS TAB ===== */}
+            {tab === 'reports' && (
+              <div className="page">
+                <div className="ph">
+                  <div>
+                    <div className="crumb">
+                      Dashboard › <b>Patient reports</b>
+                    </div>
+                    <h1>Patient reports</h1>
+                    <p>Reports you asked patients for before their consultation.</p>
+                  </div>
+                </div>
+                <div className="tri">
+                  {(
+                    [
+                      ['requested', 'Waiting for upload', 'var(--amber)'],
+                      ['uploaded', 'Ready to review', 'var(--info)'],
+                      ['reviewed', 'Reviewed', 'var(--leaf)'],
+                    ] as const
+                  ).map(([status, label, color]) => {
+                    const list = appts.filter((a) => a.reportStatus === status);
+                    return (
+                      <div key={status} className="tri-col">
+                        <div className="tri-h">
+                          <span>
+                            <i style={{ background: color }} />
+                            {label}
+                          </span>
+                          <span className="chip mut">{list.length}</span>
+                        </div>
+                        {list.map((b) => (
+                          <div
+                            key={b.id}
+                            className="tri-card"
+                            style={{ ['--c' as string]: color }}
+                          >
+                            <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
+                              <b>{b.patientName}</b>
+                              <small style={{ color: 'var(--faint)' }}>{b.time}</small>
+                            </div>
+                            <small style={{ color: 'var(--muted)' }}>{b.chamber}</small>
+                            <div className="vit">
+                              {(b.reportItems || []).map((it) => (
+                                <span key={it}>{it}</span>
+                              ))}
+                            </div>
+                            {status !== 'requested' ? (
+                              <button
+                                type="button"
+                                className="btn btn-p btn-sm"
+                                onClick={() => setReportModalId(b.id)}
+                              >
+                                <Eye size={13} />
+                                {status === 'reviewed' ? 'Open' : 'Review'}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn-o btn-sm"
+                                onClick={() => showToast(`Reminder sent to ${b.patientName}`)}
+                              >
+                                Remind patient
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                        {list.length === 0 && <div className="empty">None</div>}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* ===== MY CHAMBERS TAB ===== */}
+            {tab === 'chambers' && (
+              <div className="page">
+                <div className="ph">
+                  <div>
+                    <div className="crumb">
+                      Dashboard › <b>My chambers</b>
+                    </div>
+                    <h1>My chambers</h1>
+                    <p>Pharmacies you are approved at and how long each approval lasts.</p>
+                  </div>
+                </div>
+                <div className="chs">
+                  {activeChambers.map((c) => (
+                    <div
+                      key={c.id}
+                      className="ch"
+                      style={{ ['--c' as string]: chColor(c.ph) }}
+                    >
+                      <div className="row" style={{ flexWrap: 'nowrap' }}>
+                        <span style={{ width: 48, height: 48, flex: 'none' }}>
+                          <Disc
+                            src={c.mode === 'Video' ? `${ASSETS}/icons-new/video.png` : `${ASSETS}/icons-new/store.png`}
+                            alt={c.ph}
+                          />
+                        </span>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <b style={{ fontSize: 15, display: 'block', color: 'var(--fg)' }}>{c.ph}</b>
+                          <small style={{ color: 'var(--muted)' }}>{c.addr}</small>
+                        </div>
+                        <span className={`chip ${(c.daysLeft ?? 99) <= 30 ? 'warn' : 'ok'} dot`}>
+                          {c.daysLeft} days left
+                        </span>
+                      </div>
+                      <div className="sched">
+                        {c.days.map((d) => (
+                          <span key={d} className="day">
+                            {d}
+                          </span>
+                        ))}
+                        <span>
+                          {to12h(c.t1)} – {to12h(c.t2)}
+                        </span>
+                        <span>{c.slot} min</span>
+                        <span>₹{c.fee}</span>
+                      </div>
+                      <div>
+                        <div className="bar-track">
+                          <div
+                            className="bar-fill"
+                            style={{
+                              width: `${Math.min(100, Math.max(12, 100 - ((c.daysLeft ?? 90) / 180) * 100))}%`,
+                            }}
+                          />
+                        </div>
+                        <small style={{ color: 'var(--faint)', display: 'block', marginTop: 4 }}>
+                          Valid {c.validFrom} to {c.validUntil}
+                        </small>
+                      </div>
+                      <div className="row">
+                        <button type="button" className="btn btn-o btn-sm" onClick={() => setTab('calendar')}>
+                          <CalIcon size={13} />
+                          See in calendar
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-x btn-sm"
+                          onClick={() => handleEndChamber(c.id)}
+                        >
+                          End approval
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                  {activeChambers.length === 0 && (
+                    <div className="panel empty">No active chambers yet.</div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* ===== PROFILE TAB ===== */}
+            {tab === 'profile' && (
+              <div className="page">
+                <div className="ph">
+                  <div>
+                    <div className="crumb">
+                      Dashboard › <b>Profile</b>
+                    </div>
+                    <h1>Profile</h1>
+                    <p>How pharmacies and patients see you on SevaDharam.</p>
+                  </div>
+                </div>
+                <div className="g g2">
+                  <div className="panel">
+                    <div className="row" style={{ marginBottom: 18 }}>
+                      <div
+                        className="av"
+                        style={{
+                          width: 64,
+                          height: 64,
+                          fontSize: 22,
+                          borderRadius: 18,
+                          background: 'linear-gradient(135deg,#E0510F,#F08A3C)',
+                        }}
+                      >
+                        {initials(profile.name)}
+                      </div>
+                      <div>
+                        <h2 style={{ fontSize: 20, fontWeight: 800, color: 'var(--fg)' }}>{profile.name}</h2>
+                        <small style={{ color: 'var(--muted)' }}>{profile.qual}</small>
+                        <div className="row" style={{ marginTop: 6, gap: 6 }}>
+                          <span className="chip br">{profile.spec}</span>
+                          <span className="chip ok dot">Verified · {profile.reg}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="fg-2">
+                      <div className="fld">
+                        <label>Full name</label>
+                        <input
+                          className="inp"
+                          value={profile.name}
+                          onChange={(e) => setProfile({ ...profile, name: e.target.value })}
+                        />
+                      </div>
+                      <div className="fld">
+                        <label>Specialty</label>
+                        <input
+                          className="inp"
+                          value={profile.spec}
+                          onChange={(e) => setProfile({ ...profile, spec: e.target.value })}
+                        />
+                      </div>
+                      <div className="fld">
+                        <label>Qualifications</label>
+                        <input
+                          className="inp"
+                          value={profile.qual}
+                          onChange={(e) => setProfile({ ...profile, qual: e.target.value })}
+                        />
+                      </div>
+                      <div className="fld">
+                        <label>Medical council reg. no.</label>
+                        <input
+                          className="inp"
+                          value={profile.reg}
+                          onChange={(e) => setProfile({ ...profile, reg: e.target.value })}
+                        />
+                      </div>
+                      <div className="fld">
+                        <label>Mobile</label>
+                        <input
+                          className="inp"
+                          value={profile.mob}
+                          onChange={(e) => setProfile({ ...profile, mob: e.target.value })}
+                        />
+                      </div>
+                      <div className="fld">
+                        <label>Default fee (₹)</label>
+                        <input
+                          className="inp"
+                          value={profile.fee}
+                          onChange={(e) => setProfile({ ...profile, fee: e.target.value })}
+                        />
+                      </div>
+                    </div>
+                    <div className="fld" style={{ marginTop: 12 }}>
+                      <label>Email</label>
+                      <input
+                        className="inp"
+                        value={profile.email}
+                        onChange={(e) => setProfile({ ...profile, email: e.target.value })}
+                      />
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
+                      <button
+                        type="button"
+                        className="btn btn-p"
+                        onClick={() => showToast('Profile saved')}
+                      >
+                        Save profile
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="panel">
+                    <div className="panel-h">
+                      <h3>
+                        <span className="p3">
+                          <Disc src={`${ASSETS}/icons-new/alarm.png`} alt="Notifications" />
+                        </span>
+                        <span>Notifications</span>
+                      </h3>
+                    </div>
+                    <div className="stack" style={{ gap: 12 }}>
+                      {[
+                        'New approval requests · Email + app',
+                        'New bookings · app',
+                        'Reports uploaded by patients · app',
+                        'Daily schedule summary at 8 AM',
+                      ].map((label) => (
+                        <label key={label} className="row" style={{ gap: 10, fontSize: 13, fontWeight: 600 }}>
+                          <input type="checkbox" defaultChecked />
+                          <span>{label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </main>
+        </div>
       </div>
+
+      {/* Report Viewer Modal */}
+      {activeReportAppt && (
+        <div className="mwrap" onClick={() => setReportModalId(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="m-h">
+              <h3>Reports · {activeReportAppt.patientName}</h3>
+              <button
+                type="button"
+                className="icon-btn"
+                style={{ marginLeft: 'auto', width: 32, height: 32 }}
+                onClick={() => setReportModalId(null)}
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="m-b">
+              <p style={{ color: 'var(--muted)', fontSize: 13, marginBottom: 14 }}>
+                {activeReportAppt.dateLabel} · {activeReportAppt.time} · {activeReportAppt.chamber}
+              </p>
+              <div className="stack" style={{ gap: 10, marginBottom: 14 }}>
+                {(activeReportAppt.reportItems || []).map((item) => (
+                  <div
+                    key={item}
+                    style={{
+                      background: 'var(--surface-2)',
+                      padding: 12,
+                      borderRadius: 14,
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                    }}
+                  >
+                    <b>{item}</b>
+                    <span className="chip ok">Uploaded</span>
+                  </div>
+                ))}
+              </div>
+              <div className="fld">
+                <label>Your note (optional)</label>
+                <textarea
+                  className="inp"
+                  rows={2}
+                  value={reviewNote}
+                  onChange={(e) => setReviewNote(e.target.value)}
+                  placeholder="e.g. Bring original ECG to the visit"
+                />
+              </div>
+            </div>
+            <div className="m-f">
+              <button type="button" className="btn btn-ok" onClick={handleMarkReviewed}>
+                <Check size={15} />
+                Mark reviewed
+              </button>
+              <button type="button" className="btn btn-p" onClick={() => setReportModalId(null)}>
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Ask for Reports Modal */}
+      {activeAskAppt && (
+        <div className="mwrap" onClick={() => setAskModalId(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="m-h">
+              <h3>Ask for reports · {activeAskAppt.patientName}</h3>
+              <button
+                type="button"
+                className="icon-btn"
+                style={{ marginLeft: 'auto', width: 32, height: 32 }}
+                onClick={() => setAskModalId(null)}
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="m-b">
+              <div className="fg-2">
+                {REPORT_OPTIONS.map((opt) => (
+                  <label
+                    key={opt}
+                    className="row"
+                    style={{
+                      background: 'var(--surface-2)',
+                      padding: '10px 12px',
+                      borderRadius: 12,
+                      fontSize: 13,
+                      fontWeight: 600,
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={askSelection.includes(opt)}
+                      onChange={(e) =>
+                        setAskSelection((prev) =>
+                          e.target.checked ? [...prev, opt] : prev.filter((x) => x !== opt)
+                        )
+                      }
+                    />
+                    <span>{opt}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="m-f">
+              <button type="button" className="btn btn-o" onClick={() => setAskModalId(null)}>
+                Cancel
+              </button>
+              <button type="button" className="btn btn-p" onClick={handleSendReportRequest}>
+                <Send size={14} />
+                Send request
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
