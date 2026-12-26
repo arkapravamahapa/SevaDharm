@@ -111,6 +111,16 @@ export default function App() {
   };
 
   useEffect(() => {
+    const loadLocalSession = () => {
+      try {
+        const raw = localStorage.getItem('sd_auth_session');
+        if (raw) return normalizeUserProfile(JSON.parse(raw));
+      } catch {
+        // Ignore invalid session data
+      }
+      return null;
+    };
+
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (session?.user) {
         const u = normalizeUserProfile({
@@ -123,7 +133,7 @@ export default function App() {
         });
         setCurrentUser(u);
       } else {
-        setCurrentUser(null);
+        setCurrentUser(loadLocalSession());
       }
       setIsLoadingSession(false);
     });
@@ -143,7 +153,7 @@ export default function App() {
           })
         );
       } else {
-        setCurrentUser(null);
+        setCurrentUser(loadLocalSession());
       }
     });
 
@@ -192,6 +202,11 @@ export default function App() {
   };
 
   const handleLogOut = async () => {
+    try {
+      localStorage.removeItem('sd_auth_session');
+    } catch {
+      // Ignore storage errors
+    }
     await supabase.auth.signOut();
     setCurrentUser(null);
     navigate('/');
@@ -361,7 +376,7 @@ export default function App() {
             exit={{ opacity: 0, y: -20 }}
             className="flex-1 flex flex-col min-h-screen"
           >
-            <EmailLogin />
+            <EmailLogin onLoginSuccess={handleLoginSuccess} />
           </motion.div>
         ) : activePage === 'blogs' ? (
           <motion.div
@@ -789,7 +804,7 @@ export default function App() {
                     animate={{ opacity: 1 }}
                     exit={{ opacity: 0 }}
                   >
-                    <PharmacyDashboard currentUser={currentUser} />
+                    <PharmacyDashboard currentUser={currentUser} onLogout={handleLogOut} />
                   </motion.div>
                 )}
 

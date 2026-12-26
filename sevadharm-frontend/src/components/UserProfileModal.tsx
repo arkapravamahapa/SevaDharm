@@ -120,36 +120,6 @@ export default function UserProfileModal({
           bloodGroup: currentUser.bloodGroup || 'B+',
           allergies: currentUser.allergies || 'Penicillin',
           profilePic: currentUser.profilePic || currentUser.avatar_url || '/avatars/patient-man.jpg'
-        },
-        {
-          id: 'SD-PAT-88215',
-          name: 'Pooja Kumar',
-          relationship: 'Spouse',
-          age: 35,
-          gender: 'Female',
-          bloodGroup: 'A+',
-          allergies: 'None',
-          profilePic: '/avatars/patient-woman.jpg'
-        },
-        {
-          id: 'SD-PAT-88216',
-          name: 'Aarav Kumar',
-          relationship: 'Child',
-          age: 9,
-          gender: 'Male',
-          bloodGroup: 'B+',
-          allergies: 'Peanuts',
-          profilePic: '/avatars/patient-boy.jpg'
-        },
-        {
-          id: 'SD-PAT-88217',
-          name: 'Savitri Devi',
-          relationship: 'Parent',
-          age: 64,
-          gender: 'Female',
-          bloodGroup: 'O+',
-          chronicConditions: 'Hypertension',
-          profilePic: '/avatars/patient-woman.jpg'
         }
       ];
 
