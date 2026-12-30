@@ -23,3 +23,9 @@ if SUPABASE_URL and SUPABASE_KEY:
         supabase = None
 else:
     logger.warning("Supabase credentials missing in .env; running with supabase=None.")
+
+
+def get_supabase_client() -> Client:
+    if supabase is None:
+        raise RuntimeError("Supabase client is not configured.")
+    return supabase

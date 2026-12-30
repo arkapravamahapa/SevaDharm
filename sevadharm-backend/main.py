@@ -32,6 +32,8 @@ from app.report_decoder import decode_upload
 # Import your security dependency
 from dependencies import verify_supabase_token
 
+from app.routers import chambers, doctor_portal, pharmacy
+
 # Load environment variables securely
 load_dotenv()
 
@@ -133,7 +135,9 @@ app.include_router(labs.router)
 app.include_router(records.router)
 app.include_router(triage_sos.router)
 app.include_router(webhooks.router)
-
+app.include_router(chambers.router)
+app.include_router(pharmacy.router)
+app.include_router(doctor_portal.router)
 # ==========================================
 # --- REQUEST MODELS ---
 # ==========================================
