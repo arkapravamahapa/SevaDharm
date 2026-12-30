@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.database import get_supabase_client
+from app.pharmacy_access import require_approved_pharmacy
 
 router = APIRouter(prefix="/api", tags=["chambers"])
 
@@ -63,6 +64,7 @@ class ChamberDecisionPayload(BaseModel):
 
 @router.post("/pharmacy/doctors/request-otp")
 def request_doctor_otp(payload: RequestOtpPayload) -> Dict[str, Any]:
+    require_approved_pharmacy(payload.pharmacy_id)
     supabase = get_supabase_client()
     otp_code = f"{secrets.randbelow(900000) + 100000}"
     expires_at = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
@@ -91,6 +93,7 @@ def request_doctor_otp(payload: RequestOtpPayload) -> Dict[str, Any]:
 
 @router.post("/pharmacy/doctors/verify-otp")
 def verify_doctor_otp(payload: VerifyOtpPayload) -> Dict[str, Any]:
+    require_approved_pharmacy(payload.pharmacy_id)
     supabase = get_supabase_client()
     rows = (
         supabase.table("doctor_verification_otps")
