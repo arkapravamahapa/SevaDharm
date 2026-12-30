@@ -137,6 +137,7 @@ app.include_router(triage_sos.router)
 app.include_router(webhooks.router)
 app.include_router(chambers.router)
 app.include_router(pharmacy.router)
+app.include_router(pharmacy.admin_router)
 app.include_router(doctor_portal.router)
 # ==========================================
 # --- REQUEST MODELS ---

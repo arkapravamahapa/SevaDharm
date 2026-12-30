@@ -1,13 +1,87 @@
 from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.database import get_supabase_client
+from app.pharmacy_access import require_approved_pharmacy
 
 router = APIRouter(prefix="/api/pharmacy", tags=["pharmacy"])
+admin_router = APIRouter(prefix="/api/admin", tags=["pharmacy administration"])
+
+
+class PharmacyApplicationPayload(BaseModel):
+    name: str
+    owner_name: str
+    phone: str
+    email: str
+    city: str
+    state: str
+    address: str
+    drug_license_no: str
+    gst_no: str
+    owner_user_id: str
+
+
+class PharmacyReviewPayload(BaseModel):
+    decision: Literal["approved", "rejected", "suspended"]
+    rejection_reason: Optional[str] = None
+    reviewed_by: str
+
+
+@router.post("/register")
+def register_pharmacy(payload: PharmacyApplicationPayload) -> Dict[str, Any]:
+    application = {**payload.model_dump(), "verification_status": "pending"}
+    result = get_supabase_client().table("pharmacies").insert(application).execute()
+    rows = result.data or []
+    if not rows or not rows[0].get("id"):
+        raise HTTPException(status_code=500, detail="Pharmacy application could not be created.")
+    return {
+        "pharmacy_id": rows[0]["id"],
+        "verification_status": "pending",
+    }
+
+
+@admin_router.get("/pharmacies/pending")
+def list_pending_pharmacies() -> List[Dict[str, Any]]:
+    rows = (
+        get_supabase_client()
+        .table("pharmacies")
+        .select("*")
+        .eq("verification_status", "pending")
+        .order("created_at", desc=False)
+        .execute()
+    ).data or []
+    return rows
+
+
+@admin_router.post("/pharmacies/{pharmacy_id}/review")
+def review_pharmacy(pharmacy_id: str, payload: PharmacyReviewPayload) -> Dict[str, Any]:
+    if payload.decision == "rejected" and not (payload.rejection_reason or "").strip():
+        raise HTTPException(status_code=400, detail="rejection_reason is required when rejecting a pharmacy.")
+
+    supabase = get_supabase_client()
+    existing = (
+        supabase.table("pharmacies")
+        .select("id")
+        .eq("id", pharmacy_id)
+        .limit(1)
+        .execute()
+    ).data or []
+    if not existing:
+        raise HTTPException(status_code=404, detail="Pharmacy not found.")
+
+    supabase.table("pharmacies").update(
+        {
+            "verification_status": payload.decision,
+            "rejection_reason": payload.rejection_reason.strip() if payload.rejection_reason else None,
+            "reviewed_at": datetime.now(timezone.utc).isoformat(),
+            "reviewed_by": payload.reviewed_by,
+        }
+    ).eq("id", pharmacy_id).execute()
+    return {"pharmacy_id": pharmacy_id, "verification_status": payload.decision}
 
 
 def _q2(val: Decimal) -> Decimal:
@@ -93,6 +167,7 @@ class SettingsUpdatePayload(BaseModel):
 
 @router.get("/dashboard")
 def pharmacy_dashboard(pharmacy_id: str = Query(...)) -> Dict[str, Any]:
+    require_approved_pharmacy(pharmacy_id)
     supabase = get_supabase_client()
     invoices = (
         supabase.table("pharmacy_invoices").select("*").eq("pharmacy_id", pharmacy_id).order("created_at", desc=True).limit(20).execute()
@@ -170,6 +245,7 @@ def save_prescription_with_consent(rx_id: str, payload: ConsentSavePayload) -> D
 
 @router.get("/refills")
 def list_refills(pharmacy_id: str = Query(...)) -> Dict[str, Any]:
+    require_approved_pharmacy(pharmacy_id)
     supabase = get_supabase_client()
     rows = (
         supabase.table("pharmacy_refill_reminders").select("*").eq("pharmacy_id", pharmacy_id).order("due_date", desc=False).execute()
@@ -180,6 +256,16 @@ def list_refills(pharmacy_id: str = Query(...)) -> Dict[str, Any]:
 @router.post("/refills/{refill_id}/remind")
 def remind_refill(refill_id: str) -> Dict[str, Any]:
     supabase = get_supabase_client()
+    refill_rows = (
+        supabase.table("pharmacy_refill_reminders")
+        .select("pharmacy_id")
+        .eq("id", refill_id)
+        .limit(1)
+        .execute()
+    ).data or []
+    if not refill_rows:
+        raise HTTPException(status_code=404, detail="Refill reminder not found.")
+    require_approved_pharmacy(refill_rows[0]["pharmacy_id"])
     now_iso = datetime.now(timezone.utc).isoformat()
     res = (
         supabase.table("pharmacy_refill_reminders")
@@ -194,6 +280,7 @@ def remind_refill(refill_id: str) -> Dict[str, Any]:
 
 @router.post("/pos/invoices")
 def create_pos_invoice(payload: CreateInvoicePayload) -> Dict[str, Any]:
+    require_approved_pharmacy(payload.pharmacy_id)
     supabase = get_supabase_client()
     subtotal = Decimal("0.00")
     gst_total = Decimal("0.00")
@@ -304,6 +391,7 @@ def create_return(invoice_id: str, payload: ReturnInvoicePayload) -> Dict[str, A
 
 @router.get("/inventory")
 def get_inventory(pharmacy_id: str = Query(...)) -> Dict[str, Any]:
+    require_approved_pharmacy(pharmacy_id)
     supabase = get_supabase_client()
     medicines = (supabase.table("pharmacy_medicines").select("*").eq("pharmacy_id", pharmacy_id).execute()).data or []
     batches = (supabase.table("pharmacy_inventory_batches").select("*").eq("pharmacy_id", pharmacy_id).execute()).data or []
@@ -312,6 +400,7 @@ def get_inventory(pharmacy_id: str = Query(...)) -> Dict[str, Any]:
 
 @router.get("/purchases")
 def list_purchases(pharmacy_id: str = Query(...)) -> Dict[str, Any]:
+    require_approved_pharmacy(pharmacy_id)
     supabase = get_supabase_client()
     pos = (
         supabase.table("pharmacy_purchase_orders").select("*").eq("pharmacy_id", pharmacy_id).order("created_at", desc=True).execute()
@@ -322,6 +411,7 @@ def list_purchases(pharmacy_id: str = Query(...)) -> Dict[str, Any]:
 
 @router.post("/purchases/{po_id}/receive")
 def receive_purchase_order(po_id: str, payload: ReceivePoPayload) -> Dict[str, Any]:
+    require_approved_pharmacy(payload.pharmacy_id)
     supabase = get_supabase_client()
     now_iso = datetime.now(timezone.utc).isoformat()
     res = (
@@ -396,6 +486,7 @@ def recharge_wallet(payload: WalletRechargePayload) -> Dict[str, Any]:
 
 @router.get("/settings")
 def get_settings(pharmacy_id: str = Query(...)) -> Dict[str, Any]:
+    require_approved_pharmacy(pharmacy_id)
     supabase = get_supabase_client()
     store_rows = (supabase.table("pharmacies").select("*").eq("id", pharmacy_id).limit(1).execute()).data or []
     if not store_rows:
@@ -406,6 +497,7 @@ def get_settings(pharmacy_id: str = Query(...)) -> Dict[str, Any]:
 
 @router.put("/settings")
 def update_settings(pharmacy_id: str, payload: SettingsUpdatePayload) -> Dict[str, Any]:
+    require_approved_pharmacy(pharmacy_id)
     supabase = get_supabase_client()
     updates = {k: v for k, v in payload.model_dump().items() if v is not None}
     updates["updated_at"] = datetime.now(timezone.utc).isoformat()
